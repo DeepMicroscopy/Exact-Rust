@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { ContributionCalendar } from "./ContributionCalendar";
 import { Modal } from "./Modal";
 
 interface Stats {
@@ -17,7 +18,7 @@ export function UserStatisticsDialog({ onClose }: { onClose(): void }) {
   const max = Math.max(1, ...(d?.per_day.map((x) => x.annotations) ?? []));
   const recent = d?.per_day.reduce((n, x) => n + x.annotations, 0) ?? 0;
   return (
-    <Modal title="User statistics" onClose={onClose}>
+    <Modal title="User statistics" onClose={onClose} wide>
       {q.isLoading && <p className="muted">Counting…</p>}
       {q.error && <p className="error">Could not load the statistics.</p>}
       {d && (
@@ -25,6 +26,8 @@ export function UserStatisticsDialog({ onClose }: { onClose(): void }) {
           <p className="stat-summary">
             <b>{d.annotations}</b> annotations · <b>{d.images}</b> images uploaded · <b>{d.verifications}</b> verifications
           </p>
+          <h4>Contributions</h4>
+          <ContributionCalendar path="/api/v2/me/contributions" queryKey={["my-contributions"]} />
           <h4>Annotations in the last 30 days ({recent})</h4>
           <div className="day-bars" role="img" aria-label={`Annotations per day, ${recent} in the last 30 days`}>
             {d.per_day.map((x) => (

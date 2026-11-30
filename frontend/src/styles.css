@@ -738,6 +738,16 @@ input[type="checkbox"], input[type="radio"], input[type="range"], progress { acc
 .day-bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin: 6px 0 12px; }
 .day-bars span { flex: 1; background: var(--purple); border-radius: 2px 2px 0 0; min-width: 3px; }
 .day-bars span.none { background: var(--border); }
+.contrib-scroll { overflow-x: auto; padding-bottom: 4px; }
+.contrib { display: grid; grid-template-columns: repeat(53, 12px); grid-template-rows: 14px repeat(7, 12px); gap: 3px; width: max-content; margin: 6px 0; }
+.contrib-month { font-size: 0.7rem; color: var(--muted); white-space: nowrap; overflow: visible; }
+.contrib-cell { width: 12px; height: 12px; border-radius: 3px; background: var(--border); display: inline-block; }
+.contrib-cell.l1 { background: rgba(170, 15, 234, 0.3); }
+.contrib-cell.l2 { background: rgba(170, 15, 234, 0.5); }
+.contrib-cell.l3 { background: rgba(170, 15, 234, 0.75); }
+.contrib-cell.l4 { background: var(--purple); }
+.contrib-legend { display: flex; align-items: center; gap: 3px; justify-content: flex-end; }
+.contrib-legend .contrib-cell { margin: 0 1px; }
 .stat-table { width: 100%; border-collapse: collapse; }
 .stat-table th, .stat-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
 

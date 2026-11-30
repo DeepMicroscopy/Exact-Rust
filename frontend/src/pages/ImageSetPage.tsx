@@ -102,6 +102,11 @@ export function ImageSetPage() {
     for (const u of uploadItems) if (u.state === "done" && u.imageId != null && (images.data ?? []).some((i) => i.id === u.imageId)) dismissUpload(u.key);
   }, [uploadItems, images.data, dismissUpload]);
 
+  // a search term shows its results from the top: the grid may have been scrolled far down before
+  useEffect(() => {
+    if (search.trim()) window.scrollTo({ top: 0 });
+  }, [search]);
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = (images.data ?? []).filter((i) => !q || i.name.toLowerCase().includes(q));

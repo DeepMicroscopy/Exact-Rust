@@ -47,6 +47,10 @@ pub fn routes() -> Router<AppState> {
             axum::routing::get(user_profile),
         )
         .route(
+            "/api/v2/admin/users/{id}/contributions",
+            axum::routing::get(user_contributions),
+        )
+        .route(
             "/api/v2/users/{id}/random-password",
             axum::routing::post(random_password),
         )
@@ -680,6 +684,17 @@ async fn user_profile(
     let (username, first_name, last_name, email) =
         row.ok_or_else(|| ApiError::not_found("Not found."))?;
     Ok(Json(json!({"id": id, "username": username, "first_name": first_name, "last_name": last_name, "email": email})).into_response())
+}
+
+/// `GET /api/v2/admin/users/{id}/contributions`: the contribution calendar of any user (see `GET /api/v2/me/contributions`).
+async fn user_contributions(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    let p = require_user(authenticate(&s, &headers, &Method::GET).await?)?;
+    site_admin(&s, &p).await?;
+    Ok(Json(super::account::contributions(&s.pool, id).await?).into_response())
 }
 
 async fn random_password(

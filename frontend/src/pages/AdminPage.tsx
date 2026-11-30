@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, listAll } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { UserTokensDialog } from "../components/AccessTokens";
+import { ContributionCalendar } from "../components/ContributionCalendar";
 import { LogTab } from "../components/LogAdmin";
 import { PluginsTab } from "../components/PluginsAdmin";
 import { ProductsTab, type ProductPerms } from "../components/ProductsAdmin";
@@ -463,6 +464,7 @@ function UsersTab({ me }: { me: AdminMe }) {
   const [permsOf, setPermsOf] = useState<{ id: number; username: string } | null>(null);
   const [newUser, setNewUser] = useState(false);
   const [tokensOf, setTokensOf] = useState<{ id: number; username: string } | null>(null);
+  const [activityOf, setActivityOf] = useState<{ id: number; username: string } | null>(null);
   const users = useQuery({ queryKey: ["admin-users"], queryFn: () => listAll<UserRow>("/api/v2/users", { fields: "id,username,is_active,is_staff,is_superuser,last_login,team_set" }), staleTime: 0 });
   const teams = useQuery({ queryKey: ["admin-teams"], queryFn: () => listAll<TeamRow>("/api/v2/teams", { fields: "id,name" }), staleTime: 0 });
   const roles = useQuery({ queryKey: ["admin-roles"], queryFn: () => api<{ site_admin_ids: number[]; read_only_ids: number[] }>("/api/v2/admin/roles"), staleTime: 0 });
@@ -559,6 +561,11 @@ function UsersTab({ me }: { me: AdminMe }) {
                     Edit
                   </button>
                   {me.is_site_admin && (
+                    <button className="btn ghost small" onClick={() => setActivityOf({ id: u.id, username: u.username })} data-testid="user-activity" title="What this user did over the last year">
+                      Activity
+                    </button>
+                  )}
+                  {me.is_site_admin && (
                     <button className="btn ghost small" onClick={() => setTokensOf({ id: u.id, username: u.username })} data-testid="user-tokens" title="Personal access tokens of this account: see and revoke">
                       Tokens
                     </button>
@@ -606,6 +613,11 @@ function UsersTab({ me }: { me: AdminMe }) {
       </table>
       {secret && <SecretDialog {...secret} onClose={() => setSecret(null)} />}
       {tokensOf && <UserTokensDialog user={tokensOf} onClose={() => setTokensOf(null)} />}
+      {activityOf && (
+        <Modal title={`Activity of ${activityOf.username}`} onClose={() => setActivityOf(null)} wide>
+          <ContributionCalendar path={`/api/v2/admin/users/${activityOf.id}/contributions`} queryKey={["admin-contributions", activityOf.id]} />
+        </Modal>
+      )}
       {permsOf && <PermissionsDialog userId={permsOf.id} username={permsOf.username} onSaved={() => void qc.invalidateQueries({ queryKey: ["admin-users"] })} onClose={() => setPermsOf(null)} />}
       {newUser && <NewUserDialog teams={teams.data ?? []} superuser={me.is_superuser} onCreated={() => {
           void qc.invalidateQueries({ queryKey: ["admin-users"] });

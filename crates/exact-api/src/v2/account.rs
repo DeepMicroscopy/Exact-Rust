@@ -35,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v2/me/email", put(set_email))
         .route("/api/v2/me/password", post(set_password))
         .route("/api/v2/me/statistics", get(statistics))
+        .route("/api/v2/me/contributions", get(my_contributions))
 }
 
 fn field(name: &str, msg: impl Into<String>) -> ApiError {
@@ -203,6 +204,44 @@ async fn statistics(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<
         "teams": teams.iter().map(|(id, name, a, i)| json!({"id": id, "name": name, "annotations": a, "images": i})).collect::<Vec<_>>(),
         "per_day": days.iter().map(|(d, n)| json!({"day": d.to_string(), "annotations": n})).collect::<Vec<_>>(),
     })))
+}
+
+async fn my_contributions(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let p = require_user(authenticate(&s, &headers, &Method::GET).await?)?;
+    contributions(&s.pool, p.user.id).await.map(Json)
+}
+
+/// What a user did on each of the last 53 weeks' days (only the days with something): annotations made, images uploaded and
+/// annotations verified. Shown as a calendar of squares in the user statistics and in the user administration.
+pub async fn contributions(pool: &sqlx::PgPool, uid: i64) -> ApiResult<Value> {
+    let rows: Vec<(chrono::NaiveDate, i64, i64, i64)> = sqlx::query_as(
+        "WITH a AS (SELECT time::date AS d, count(*) AS n FROM annotations_annotation
+                     WHERE user_id = $1 AND NOT deleted AND time >= current_date - 370 GROUP BY 1),
+              i AS (SELECT time::date AS d, count(*) AS n FROM images_image
+                     WHERE creator_id = $1 AND time >= current_date - 370 GROUP BY 1),
+              v AS (SELECT time::date AS d, count(*) AS n FROM annotations_verification
+                     WHERE user_id = $1 AND time >= current_date - 370 GROUP BY 1)
+         SELECT d, coalesce(max(a), 0), coalesce(max(i), 0), coalesce(max(v), 0) FROM (
+             SELECT d, n AS a, NULL::bigint AS i, NULL::bigint AS v FROM a
+             UNION ALL SELECT d, NULL, n, NULL FROM i
+             UNION ALL SELECT d, NULL, NULL, n FROM v) u
+         GROUP BY d ORDER BY d",
+    )
+    .bind(uid)
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let today: chrono::NaiveDate = sqlx::query_scalar("SELECT current_date")
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
+    Ok(json!({
+        "today": today.to_string(),
+        "days": rows.iter().map(|(d, a, i, v)| json!({"day": d.to_string(), "annotations": a, "images": i, "verifications": v})).collect::<Vec<_>>(),
+    }))
 }
 
 #[cfg(test)]
