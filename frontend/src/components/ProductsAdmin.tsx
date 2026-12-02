@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, listAll } from "../api/client";
 import { Modal } from "./Modal";
 import { DeleteTypeDialog } from "./DeleteTypeDialog";
+import { SearchInput } from "./SearchInput";
 
 export interface ProductPerms {
   add_product?: boolean;
@@ -70,82 +71,102 @@ export const SHAPES: { id: number; label: string }[] = [
 ];
 const shapeName = (v: number) => SHAPES.find((s) => s.id === v)?.label ?? String(v);
 
-/** Products (the sets of annotation types an image set is annotated with) and their annotation types. */
+/** `text` with the part that matches `q` marked. */
+function Marked({ text, q }: { text: string; q: string }) {
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <mark>{text.slice(i, i + q.length)}</mark>
+      {text.slice(i + q.length)}
+    </>
+  );
+}
+
+/**
+ * Products (the sets of annotation types an image set is annotated with) and their annotation types. The overview is a tile for every
+ * team with its products and a button for a new one; the search field marks what matches (and dims the rest); a click on a product opens it.
+ */
 export function ProductsTab({ perms }: { perms: ProductPerms }) {
   const qc = useQueryClient();
   const products = useQuery({ queryKey: ["admin-products"], queryFn: () => listAll<Product>("/api/v2/products", { fields: "id,name,description,team" }), staleTime: 0 });
   const teams = useQuery({ queryKey: ["admin-teams"], queryFn: () => listAll<TeamRow>("/api/v2/teams", { fields: "id,name" }), staleTime: 0 });
   const [picked, setPicked] = useState<number | null>(null);
-  const [creating, setCreating] = useState(false);
-  const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name ?? "";
-  const list = useMemo(() => [...(products.data ?? [])].sort((a, b) => teamName(a.team).localeCompare(teamName(b.team)) || a.name.localeCompare(b.name)), [products.data, teams.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const current = picked != null ? (list.find((p) => p.id === picked) ?? null) : (list[0] ?? null); // a product just created is not in the list until it is fetched
-  // the tree: teams (alphabetically), their products below; a team can be folded, the choice is remembered
-  const tree = useMemo(() => {
-    const groups = new Map<string, { key: string; name: string; products: Product[] }>();
-    for (const p of list) {
-      const key = String(p.team ?? "none");
-      if (!groups.has(key)) groups.set(key, { key, name: p.team == null ? "No team" : teamName(p.team) || `Team ${p.team}`, products: [] });
-      groups.get(key)!.products.push(p);
-    }
-    return [...groups.values()];
-  }, [list, teams.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [closed, setClosed] = useState<Set<string>>(() => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem("exact.productTree.closed") ?? "[]") as string[]);
-    } catch {
-      return new Set();
-    }
-  });
-  const toggle = (key: string) =>
-    setClosed((cur) => {
-      const n = new Set(cur);
-      if (!n.delete(key)) n.add(key);
-      try {
-        localStorage.setItem("exact.productTree.closed", JSON.stringify([...n]));
-      } catch {
-        /* private mode */
-      }
-      return n;
-    });
+  const [creating, setCreating] = useState<{ team: number | null } | null>(null);
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+  const list = useMemo(() => [...(products.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [products.data]);
+  const current = picked != null ? (list.find((p) => p.id === picked) ?? null) : null;
+  // a tile per team (alphabetically), also for a team without products; products without a team come last
+  const tiles = useMemo(() => {
+    const out = [...(teams.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ key: String(t.id), team: t.id as number | null, name: t.name, products: list.filter((p) => p.team === t.id) }));
+    const none = list.filter((p) => p.team == null || !teams.data?.some((t) => t.id === p.team));
+    if (none.length) out.push({ key: "none", team: null, name: "No team", products: none });
+    return out;
+  }, [teams.data, list]);
+  const hit = (p: Product, team: string) => !!q && (p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q) || team.toLowerCase().includes(q));
+  const hits = tiles.reduce((n, t) => n + t.products.filter((p) => hit(p, t.name)).length, 0);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["admin-products"] });
   return (
-    <div className="two-col">
-      <aside className="sidebar">
-        <div className="sidebar-title">Products</div>
-        <ul className="tree" role="tree" data-testid="product-tree">
-          {tree.map((g) => {
-            const open = !closed.has(g.key);
-            return (
-              <li key={g.key} role="treeitem" aria-expanded={open} data-testid="tree-team">
-                <button className="tree-node" onClick={() => toggle(g.key)} aria-label={`${open ? "Collapse" : "Expand"} ${g.name}`}>
-                  <span className="tree-caret" aria-hidden>{open ? "▾" : "▸"}</span> {g.name} <span className="muted small">{g.products.length}</span>
-                </button>
-                {open && (
-                  <ul role="group">
-                    {g.products.map((p) => (
-                      <li key={p.id} role="treeitem">
-                        <button className={`side-item tree-leaf ${current?.id === p.id ? "active" : ""}`} onClick={() => setPicked(p.id)} title={g.name} aria-selected={current?.id === p.id}>
-                          {p.name}
+    <div className="admin-main">
+      {current ? (
+        <>
+          <button className="btn ghost small" onClick={() => setPicked(null)} data-testid="product-back">
+            ← All products
+          </button>
+          <ProductPanel key={current.id} product={current} teams={teams.data ?? []} perms={perms} onChanged={refresh} onGone={() => { setPicked(null); refresh(); }} />
+        </>
+      ) : picked != null ? (
+        <p className="muted">Loading…</p>
+      ) : (
+        <>
+          <div className="toolbar">
+            <SearchInput history="products" className="search" placeholder="Find a product or team…" aria-label="Find a product" value={search} onChange={setSearch} />
+            {q && (
+              <span className="muted small" data-testid="product-hits">
+                {hits} found
+              </span>
+            )}
+          </div>
+          <div className="team-tiles" data-testid="product-tiles">
+            {tiles.map((t) => {
+              const anyHit = t.products.some((p) => hit(p, t.name));
+              return (
+                <section key={t.key} className={`team-tile glass ${q && !anyHit ? "dim" : ""}`} data-testid="team-tile" data-team={t.team ?? ""}>
+                  <h3>
+                    <Marked text={t.name} q={q} /> <span className="muted small">{t.products.length}</span>
+                  </h3>
+                  <ul>
+                    {t.products.map((p) => (
+                      <li key={p.id}>
+                        <button className={`tile-product ${hit(p, t.name) ? "hit" : q ? "miss" : ""}`} onClick={() => setPicked(p.id)} data-testid="tile-product" title={p.description ?? ""}>
+                          <b>
+                            <Marked text={p.name} q={q} />
+                          </b>
+                          {p.description && (
+                            <span className="muted small">
+                              <Marked text={p.description} q={q} />
+                            </span>
+                          )}
                         </button>
                       </li>
                     ))}
+                    {t.products.length === 0 && <li className="muted small">No products yet.</li>}
                   </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {perms.add_product && (
-          <button className="btn small" onClick={() => setCreating(true)} style={{ marginTop: 8 }}>
-            New product…
-          </button>
-        )}
-      </aside>
-      <div className="admin-main">
-        {current ? <ProductPanel key={current.id} product={current} teams={teams.data ?? []} perms={perms} onChanged={refresh} onGone={() => { setPicked(null); refresh(); }} /> : <p className="muted">{picked != null ? "Loading…" : "No product."}</p>}
-      </div>
-      {creating && <ProductDialog teams={teams.data ?? []} products={list} onClose={() => setCreating(false)} onSaved={(id) => { setPicked(id); refresh(); }} />}
+                  {perms.add_product && t.team != null && (
+                    <button className="btn small" onClick={() => setCreating({ team: t.team })} data-testid="tile-new-product">
+                      + New product
+                    </button>
+                  )}
+                </section>
+              );
+            })}
+            {tiles.length === 0 && <p className="muted">{products.isLoading ? "Loading…" : "No teams."}</p>}
+          </div>
+        </>
+      )}
+      {creating && <ProductDialog teams={teams.data ?? []} products={list} team={creating.team} onClose={() => setCreating(null)} onSaved={(id) => { setPicked(id); refresh(); }} />}
     </div>
   );
 }
@@ -255,10 +276,10 @@ function ProductPanel({ product, teams, perms, onChanged, onGone }: { product: P
   );
 }
 
-function ProductDialog({ product, teams, products, onClose, onSaved }: { product?: Product; teams: TeamRow[]; products: Product[]; onClose(): void; onSaved(id: number): void }) {
+function ProductDialog({ product, teams, products, team: preset, onClose, onSaved }: { product?: Product; teams: TeamRow[]; products: Product[]; team?: number | null; onClose(): void; onSaved(id: number): void }) {
   const [name, setName] = useState(product?.name ?? "");
   const [description, setDescription] = useState(product?.description ?? "");
-  const [team, setTeam] = useState<number | null>(product?.team ?? teams[0]?.id ?? null);
+  const [team, setTeam] = useState<number | null>(product?.team ?? preset ?? teams[0]?.id ?? null);
   const [copy, setCopy] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -243,7 +243,15 @@ try {
   await root.fill('input[aria-label="Filter users"]', "");
   // ---- products and annotation types
   await root.locator(".tabs button", { hasText: "Products" }).click();
-  await root.locator(".btn", { hasText: "New product" }).click();
+  const tile = root.locator('[data-testid="team-tile"]', { hasText: teamName });
+  await tile.waitFor();
+  await root.fill('input[aria-label="Find a product"]', "zzz-nothing");
+  await waitFor(async () => (await root.locator('[data-testid="team-tile"].dim').count()) === (await root.locator('[data-testid="team-tile"]').count()), "the product search dims every tile that has no match");
+  await root.fill('input[aria-label="Find a product"]', teamName.slice(0, 6));
+  await waitFor(async () => (await tile.locator("mark").count()) >= 1, "...and marks what matches");
+  await root.fill('input[aria-label="Find a product"]', "");
+  await tile.locator('[data-testid="tile-new-product"]').click();
+  check((await root.locator('select[aria-label="Product team"]').inputValue()) === (await tile.getAttribute("data-team")), "the new-product button of a team tile starts with that team");
   await root.fill('input[aria-label="Product name"]', "E2E product");
   await root.selectOption('select[aria-label="Product team"]', { label: teamName });
   await root.locator(".modal .btn.primary", { hasText: "Save" }).click();
@@ -267,7 +275,8 @@ try {
   await root.locator('input[aria-label="Mitotic figure is active"]').click({ force: true });
   await waitFor(async () => !(await root.locator('input[aria-label="Mitotic figure is active"]').isChecked()), "an annotation type can be deactivated");
   // a second product starts with the types of the first
-  await root.locator(".btn", { hasText: "New product" }).click();
+  await root.locator('[data-testid="product-back"]').click();
+  await tile.locator('[data-testid="tile-new-product"]').click();
   await root.fill('input[aria-label="Product name"]', "E2E copy");
   await root.selectOption('select[aria-label="Product team"]', { label: teamName });
   await root.selectOption('select[aria-label="Copy types from"]', { label: `E2E product (${teamName})` });
@@ -275,12 +284,13 @@ try {
   await waitFor(async () => (await root.locator('[data-testid="product-panel"] h3').count()) === 1 && (await root.locator('[data-testid="product-panel"] h3').innerText()) === "E2E copy", "the new product is shown");
   await waitFor(async () => (await root.locator('[data-testid="types"] tbody tr', { hasText: "Mitotic figure" }).count()) === 1, "a new product can copy the types of another");
   await root.locator(".btn", { hasText: "Delete product" }).click();
-  await waitFor(async () => (await root.locator(".side-item", { hasText: "E2E copy" }).count()) === 0, "a product can be deleted");
-  await root.locator(".side-item", { hasText: "E2E product" }).click();
+  await waitFor(async () => (await tile.locator('[data-testid="tile-product"]', { hasText: "E2E copy" }).count()) === 0 && (await tile.locator('[data-testid="tile-product"]', { hasText: "E2E product" }).count()) === 1, "a product can be deleted (back on the tiles)");
+  await tile.locator('[data-testid="tile-product"]', { hasText: "E2E product" }).click();
   await root.locator('[data-testid="types"] tbody tr', { hasText: "Mitotic figure" }).locator(".btn", { hasText: "Delete" }).click();
+  await root.locator('[data-testid="delete-type-go"]').click(); // the dialog says what is tied to the type
   await waitFor(async () => (await root.locator('[data-testid="types"] tbody tr', { hasText: "Mitotic figure" }).count()) === 0, "an annotation type can be deleted");
   await root.locator(".btn", { hasText: "Delete product" }).click();
-  await waitFor(async () => (await root.locator(".side-item", { hasText: "E2E product" }).count()) === 0, "...and the product with it");
+  await waitFor(async () => (await tile.locator('[data-testid="tile-product"]', { hasText: "E2E product" }).count()) === 0, "...and the product with it");
   // ---- plugins: registered algorithms and what they did
   await root.evaluate(async () => {
     const csrf = (await (await fetch("/api/v2/auth/me")).json()).csrf_token;

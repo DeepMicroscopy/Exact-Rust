@@ -952,3 +952,15 @@ body:has(.viewer-shell) { overscroll-behavior: none; }
 .finder-list::-webkit-scrollbar-thumb { background: rgba(150, 110, 255, 0.55); border-radius: 4px; }
 @supports not selector(::-webkit-scrollbar) { .finder-list { scrollbar-width: thin; scrollbar-color: rgba(150, 110, 255, 0.55) transparent; } }
 .finder-list::-webkit-scrollbar-thumb:hover { background: rgba(150, 110, 255, 0.75); }
+
+.team-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-top: 12px; align-items: start; }
+.team-tile { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; transition: opacity .15s; }
+.team-tile.dim { opacity: .45; }
+.team-tile h3 { margin: 0; font-size: 1.05rem; }
+.team-tile ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.team-tile .btn { align-self: flex-start; }
+.tile-product { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: rgba(255, 255, 255, .03); color: inherit; cursor: pointer; font: inherit; }
+.tile-product:hover { border-color: var(--border-h); background: var(--purple-d); }
+.tile-product.hit { border-color: var(--purple); background: var(--purple-d); }
+.tile-product.miss { opacity: .45; }
+.team-tile mark, .tile-product mark { background: rgba(255, 210, 60, .35); color: inherit; border-radius: 3px; padding: 0 1px; }
