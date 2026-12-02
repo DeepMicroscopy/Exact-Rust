@@ -4,6 +4,7 @@ import { api, ApiError, listAll } from "../api/client";
 import { Modal } from "./Modal";
 import { DeleteTypeDialog } from "./DeleteTypeDialog";
 import { SearchInput } from "./SearchInput";
+import { ShapeGallery, TypePreview, type PreviewOptions } from "./AnnotationTypePreview";
 
 export interface ProductPerms {
   add_product?: boolean;
@@ -369,6 +370,7 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((cur) => ({ ...cur, [k]: v }));
   const show = fieldsFor(f.vector_type);
+  const preview: PreviewOptions = { color: /^#[0-9a-f]{6}$/i.test(f.color_code) ? f.color_code : "#cc4444", closed: f.closed, clickable: f.area_hit_test, multiFrame: f.multi_frame, nodes: f.node_count, width: f.default_width, height: f.default_height, unit: f.size_unit };
   const save = () => {
     setBusy(true);
     const body = { ...f, name: f.name.trim(), product: productId };
@@ -389,7 +391,7 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
     </label>
   );
   return (
-    <Modal title={type ? `Edit ${type.name}` : "New annotation type"} onClose={onClose}>
+    <Modal title={type ? `Edit ${type.name}` : "New annotation type"} onClose={onClose} wide>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -422,6 +424,7 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
             <input type="number" value={f.sort_order} onChange={(e) => set("sort_order", Number(e.target.value))} aria-label="Type order" style={{ width: 80 }} />
           </label>
         </div>
+        <ShapeGallery shape={f.vector_type} labels={Object.fromEntries(SHAPES.map((x) => [x.id, x.label]))} o={preview} onPick={(id) => set("vector_type", id)} />
         {type && <p className="muted small">The shape of a type that annotations already use cannot be changed.</p>}
         {show.size && (
           <div className="field-row">
@@ -461,6 +464,7 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
             <small className="muted">Segmentation types of one product with the same group exclude each other: no voxel of a volume can be in two of them. Leave empty for none.</small>
           </label>
         )}
+        <TypePreview shape={f.vector_type} o={preview} area={show.area} frames={f.vector_type !== 8} />
         <div className="checks">
           {check("Active", "active", "Inactive types are hidden when annotating; existing annotations stay")}
           {show.closed && check("Closed", "closed")}

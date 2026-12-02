@@ -964,3 +964,13 @@ body:has(.viewer-shell) { overscroll-behavior: none; }
 .tile-product.hit { border-color: var(--purple); background: var(--purple-d); }
 .tile-product.miss { opacity: .45; }
 .team-tile mark, .tile-product mark { background: rgba(255, 210, 60, .35); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+.shape-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 8px 0; }
+.shape-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border: 1px solid var(--border); border-radius: var(--radius); background: rgba(255, 255, 255, .03); color: inherit; font: inherit; font-size: .75rem; cursor: pointer; }
+.shape-tile svg { width: 100%; height: auto; max-height: 64px; color: var(--muted); }
+.shape-tile:hover { border-color: var(--border-h); }
+.shape-tile.on { border-color: var(--purple); background: var(--purple-d); }
+.type-preview { display: flex; flex-wrap: wrap; gap: 14px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: rgba(255, 255, 255, .03); }
+.type-preview figure { margin: 0; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.type-preview svg { height: 96px; width: auto; color: var(--muted); }
+.type-preview figure[data-testid="preview-frames"] svg { height: 84px; }
