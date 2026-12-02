@@ -360,7 +360,6 @@ export function fieldsFor(shape: number) {
     nodes: [4, 5].includes(shape),
     closed: [4, 5].includes(shape),
     area: [1, 5, 6].includes(shape),
-    flags: shape !== 7 && shape !== 8,
   };
 }
 
@@ -384,7 +383,7 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
       },
     );
   };
-  const check = (label: string, k: "active" | "closed" | "area_hit_test" | "enable_blurred" | "enable_concealed" | "multi_frame", hint?: string) => (
+  const check = (label: string, k: "active" | "closed" | "area_hit_test" | "multi_frame", hint?: string) => (
     <label className="check" title={hint}>
       <input type="checkbox" checked={f[k]} onChange={(e) => set(k, e.target.checked)} aria-label={label} /> {label}
     </label>
@@ -466,7 +465,6 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
           {check("Active", "active", "Inactive types are hidden when annotating; existing annotations stay")}
           {show.closed && check("Closed", "closed")}
           {show.area && check("Annotation is clickable", "area_hit_test", "A click inside the shape selects the annotation, not only a click on its outline")}
-          {show.flags && check("Concealed flag", "enable_concealed")}
           {f.vector_type !== 8 && check("Visible in multiple frames", "multi_frame", "One annotation of this type is shown in several frames of a stack, not only in the one it was drawn in")}
         </div>
         {error && <p className="error">{error}</p>}
