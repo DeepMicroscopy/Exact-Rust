@@ -92,7 +92,11 @@ pub struct Principal {
 
 impl Principal {
     /// Whether the image set is within the products of a product-restricted token (always, for everybody else): it has one of them.
-    pub async fn product_allows_set(&self, pool: &sqlx::PgPool, set: i64) -> Result<bool, ApiError> {
+    pub async fn product_allows_set(
+        &self,
+        pool: &sqlx::PgPool,
+        set: i64,
+    ) -> Result<bool, ApiError> {
         let AuthKind::Token(TokenScope {
             product_ids: Some(products),
             ..

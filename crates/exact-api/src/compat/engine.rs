@@ -213,7 +213,11 @@ fn push_tpl(qb: &mut QueryBuilder<'_, Postgres>, tpl: &str, vals: &[V], viewer: 
                     qb.push(format!(" AND {what} = ANY("));
                 }
                 qb.push_bind(ps.clone());
-                qb.push(if rest[i..].starts_with("{PS:") { "))" } else { ")" });
+                qb.push(if rest[i..].starts_with("{PS:") {
+                    "))"
+                } else {
+                    ")"
+                });
             }
             rest = &rest[(end + 1).min(rest.len())..];
         } else if rest[i..].starts_with("{}") {

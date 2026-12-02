@@ -133,11 +133,13 @@ pub async fn pat_team_ids(pool: &PgPool, pat_id: i64) -> Result<Vec<i64>> {
 
 /// Products a token is restricted to; empty = unrestricted.
 pub async fn pat_product_ids(pool: &PgPool, pat_id: i64) -> Result<Vec<i64>> {
-    sqlx::query_scalar("SELECT product_id FROM exact_rust_token_product WHERE token_id = $1 ORDER BY product_id")
-        .bind(pat_id)
-        .fetch_all(pool)
-        .await
-        .map_err(internal)
+    sqlx::query_scalar(
+        "SELECT product_id FROM exact_rust_token_product WHERE token_id = $1 ORDER BY product_id",
+    )
+    .bind(pat_id)
+    .fetch_all(pool)
+    .await
+    .map_err(internal)
 }
 
 /// SQL: the image set `set_expr` has one of the products in the bound list `param` (a `bigint[]`, NULL = no restriction).

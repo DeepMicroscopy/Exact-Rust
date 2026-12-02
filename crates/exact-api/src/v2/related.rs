@@ -59,7 +59,12 @@ async fn related(
     let v = p.viewer();
     const VISIBLE: &str = "st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 AND ($3::bigint[] IS NULL OR team_id = ANY($3))) \
          AND ($4::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($4)))";
-    let (pool, uid, teams, products) = (&s.pool, v.id, v.token_teams.clone(), v.token_products.clone());
+    let (pool, uid, teams, products) = (
+        &s.pool,
+        v.id,
+        v.token_teams.clone(),
+        v.token_products.clone(),
+    );
     let q = |sql: String| {
         let teams = teams.clone();
         let products = products.clone();

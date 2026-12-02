@@ -206,10 +206,7 @@ async fn statistics(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<
     })))
 }
 
-async fn my_contributions(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-) -> ApiResult<Json<Value>> {
+async fn my_contributions(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let p = require_user(authenticate(&s, &headers, &Method::GET).await?)?;
     contributions(&s.pool, p.user.id).await.map(Json)
 }
