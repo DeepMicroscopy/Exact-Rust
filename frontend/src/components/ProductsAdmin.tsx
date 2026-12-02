@@ -465,10 +465,9 @@ function TypeDialog({ productId, groups, type, onClose, onSaved }: { productId: 
         <div className="checks">
           {check("Active", "active", "Inactive types are hidden when annotating; existing annotations stay")}
           {show.closed && check("Closed", "closed")}
-          {show.area && check("Area hit test", "area_hit_test", "A click inside the shape selects it, not only one on its outline")}
-          {show.flags && check("Blurred flag", "enable_blurred")}
+          {show.area && check("Annotation is clickable", "area_hit_test", "A click inside the shape selects the annotation, not only a click on its outline")}
           {show.flags && check("Concealed flag", "enable_concealed")}
-          {f.vector_type !== 8 && check("Multi frame", "multi_frame", "One annotation of this type spans several frames of a stack")}
+          {f.vector_type !== 8 && check("Visible in multiple frames", "multi_frame", "One annotation of this type is shown in several frames of a stack, not only in the one it was drawn in")}
         </div>
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
