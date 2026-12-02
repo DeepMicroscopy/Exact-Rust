@@ -174,18 +174,22 @@ export function TypePreview({ shape, o, area, frames }: { shape: number; o: Prev
       )}
       {frames && (
         <figure data-testid="preview-frames" data-multi={o.multiFrame}>
-          <Svg w={3 * 46 + 8} h={H} label={o.multiFrame ? "Shown in every frame of the stack" : "Shown only in the frame it was drawn in"}>
+          <Svg w={3 * 46 + 8} h={H} label={o.multiFrame ? "The annotation is also shown in the previous and the next frame" : "The annotation is not shown in the previous and the next frame"}>
             {[0, 1, 2].map((i) => (
               <g key={i} transform={`translate(${i * 46} 0)`}>
-                <rect x={2} y={6} width={42} height={52} rx={2} fill="none" stroke="currentColor" strokeWidth={0.9} opacity={i === 1 ? 0.9 : 0.5} />
-                <g transform="translate(5 14) scale(0.3)" opacity={o.multiFrame || i === 1 ? 1 : 0.25}>
-                  <ShapeArt shape={shape} o={o} />
-                </g>
-                <text x={23} y={72} textAnchor="middle" fontSize={8} fill="currentColor" opacity={0.7}>{`frame ${i + 1}`}</text>
+                <rect x={2} y={6} width={42} height={52} rx={2} fill="none" stroke="currentColor" strokeWidth={i === 1 ? 2.4 : 0.9} opacity={i === 1 ? 1 : 0.6} />
+                {(o.multiFrame || i === 1) && (
+                  <g transform="translate(5 14) scale(0.3)">
+                    <ShapeArt shape={shape} o={o} />
+                  </g>
+                )}
+                <text x={23} y={72} textAnchor="middle" fontSize={8} fontWeight={i === 1 ? 700 : 400} fill="currentColor" opacity={i === 1 ? 1 : 0.7}>
+                  {["previous", "current", "next"][i]}
+                </text>
               </g>
             ))}
           </Svg>
-          <figcaption className="muted small">{o.multiFrame ? "Drawn on frame 2, shown in all" : "Drawn on frame 2, shown only there"}</figcaption>
+          <figcaption className="muted small">{o.multiFrame ? "Also shown in the previous and the next frame" : "Not shown in the previous and the next frame"}</figcaption>
         </figure>
       )}
     </div>
