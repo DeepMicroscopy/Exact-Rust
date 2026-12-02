@@ -974,3 +974,6 @@ body:has(.viewer-shell) { overscroll-behavior: none; }
 .type-preview figure { margin: 0; display: flex; flex-direction: column; gap: 4px; align-items: center; }
 .type-preview svg { height: 96px; width: auto; color: var(--muted); }
 .type-preview figure[data-testid="preview-frames"] svg { height: 84px; }
+
+/* a slide's thumbnail is shown whole, on white, not cropped to fill the tile (and so not enlarged: no blur) */
+img.thumb.slide-thumb { object-fit: contain; background: #fff; }
