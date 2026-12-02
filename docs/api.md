@@ -160,7 +160,7 @@ curl -u "alice:$EXACT_PASSWORD" -X POST https://exact.example.org/api/v2/me/toke
 {"id":17,"name":"nightly registration","prefix":"Qm3xT0pLw9aB","token":"pat_Qm3xT0pLw9aB.<43 characters>","read_only":false,"scopes":["jobs"],"teams":[3],
  "created_at":"2026-11-11T08:02:11+00:00","expires_at":"2027-02-09T08:02:11+00:00","last_used_at":null,"revoked_at":null,"active":true}
 ```
-**The `token` is in this answer only.** The server keeps just a hash of it, so a lost token is replaced, not recovered. `expires_in_days` (1 to 3650; leave it out for no expiry), `read_only` (the token may only look: every write is refused with 403), `scopes` and `teams` (ids of teams you belong to; the token then sees only their data; empty means all your teams) are optional.
+**The `token` is in this answer only.** The server keeps just a hash of it, so a lost token is replaced, not recovered. `expires_in_days` (1 to 3650; leave it out for no expiry), `read_only` (the token may only look: every write is refused with 403), `scopes`, `teams` (ids of teams you belong to; the token then sees only their data; empty means all your teams) and `products` (ids of products of those teams; the token then sees only the image sets that have one of them, and those products; empty means all products) are optional. A token restricted to products cannot create image sets (a new set has no product, so the token could not see it). The answers have `"products": []` for a token that is not restricted.
 
 **Scopes** limit what a token may do beyond looking (every `GET` always works). Without `scopes` a token is not limited:
 

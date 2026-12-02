@@ -62,7 +62,7 @@ const fn fk(name: &'static str, col: &'static str, target: &'static str, expand:
 }
 
 // visibility of rows reachable through an image / image set of one of the viewer's teams
-const IMAGE_VISIBLE: &str = "EXISTS (SELECT 1 FROM images_image i JOIN images_imageset s ON s.id = i.image_set_id WHERE i.id = t.image_id AND s.team_id IN {VT})";
+const IMAGE_VISIBLE: &str = "EXISTS (SELECT 1 FROM images_image i JOIN images_imageset s ON s.id = i.image_set_id WHERE i.id = t.image_id AND s.team_id IN {VT}{PS:s})";
 
 // ---- users ---------------------------------------------------------------------------------------------
 
@@ -215,7 +215,7 @@ pub static PRODUCT: Spec = Spec {
         f("imagesets", "", K::M2m { target: "ImageSet", through: "administration_product_imagesets", left: "product_id", right: "imageset_id", expand: true }),
         f("annotationtype_set", "", K::Rev { target: "AnnotationType", table: "annotations_annotationtype", col: "product_id", expand: true }),
     ],
-    scope: "t.team_id IN {VT}",
+    scope: "t.team_id IN {VT}{PP:t.id}",
     filters: &[
         eq!("id", T::Num, "t.id"),
         eq!("name", T::Str, "t.name"),
@@ -253,7 +253,7 @@ pub static ANNOTATION_TYPE: Spec = Spec {
         f("area_hit_test", "area_hit_test", K::Bool),
         fk("product", "product_id", "Product", true),
     ],
-    scope: "t.product_id IN (SELECT p.id FROM administration_product p WHERE p.team_id IN {VT})",
+    scope: "t.product_id IN (SELECT p.id FROM administration_product p WHERE p.team_id IN {VT}{PP:p.id})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         inl!("id__in", T::Num, "t.id"),
@@ -298,7 +298,7 @@ pub static IMAGE: Spec = Spec {
         f("crop_frame", "crop_frame", K::Int),
         f("annotations", "", K::Rev { target: "Annotation", table: "annotations_annotation", col: "image_id", expand: true }),
     ],
-    scope: "t.image_set_id IN (SELECT s.id FROM images_imageset s WHERE s.team_id IN {VT})",
+    scope: "t.image_set_id IN (SELECT s.id FROM images_imageset s WHERE s.team_id IN {VT}{PS:s})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         inl!("id__in", T::Num, "t.id"),
@@ -368,7 +368,7 @@ pub static IMAGE_SET: Spec = Spec {
         fk("creator", "creator_id", "User", true),
         f("collaboration_type", "collaboration_type", K::Int),
     ],
-    scope: "t.team_id IN {VT}",
+    scope: "t.team_id IN {VT}{PS:t}",
     filters: &[
         eq!("id", T::Num, "t.id"),
         inl!("id__in", T::Num, "t.id"),
@@ -403,7 +403,7 @@ pub static SET_TAG: Spec = Spec {
     table: "images_settag",
     perm: ("images", "settag"),
     fields: &[id(), f("name", "name", K::Str), f("imagesets", "", K::M2m { target: "ImageSet", through: "images_settag_imagesets", left: "settag_id", right: "imageset_id", expand: true })],
-    scope: "EXISTS (SELECT 1 FROM images_settag_imagesets si JOIN images_imageset s ON s.id = si.imageset_id WHERE si.settag_id = t.id AND s.team_id IN {VT})",
+    scope: "EXISTS (SELECT 1 FROM images_settag_imagesets si JOIN images_imageset s ON s.id = si.imageset_id WHERE si.settag_id = t.id AND s.team_id IN {VT}{PS:s})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         eq!("name", T::Str, "t.name"),
@@ -425,7 +425,7 @@ pub static SET_VERSION: Spec = Spec {
         f("annotationversion_set", "", K::Rev { target: "AnnotationVersion", table: "annotations_annotationversion", col: "version_id", expand: true }),
         f("file", "file", K::File),
     ],
-    scope: "EXISTS (SELECT 1 FROM images_setversion_imagesets si JOIN images_imageset s ON s.id = si.imageset_id WHERE si.setversion_id = t.id AND s.team_id IN {VT})",
+    scope: "EXISTS (SELECT 1 FROM images_setversion_imagesets si JOIN images_imageset s ON s.id = si.imageset_id WHERE si.setversion_id = t.id AND s.team_id IN {VT}{PS:s})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         eq!("name", T::Str, "t.name"),
@@ -476,7 +476,7 @@ pub static IMAGE_REGISTRATION: Spec = Spec {
         f("get_scale", "", K::Comp(Comp::Scale)),
         f("get_inv_scale", "", K::Comp(Comp::InvScale)),
     ],
-    scope: "EXISTS (SELECT 1 FROM images_image i JOIN images_imageset s ON s.id = i.image_set_id WHERE i.id = t.source_image_id AND s.team_id IN {VT})",
+    scope: "EXISTS (SELECT 1 FROM images_image i JOIN images_imageset s ON s.id = i.image_set_id WHERE i.id = t.source_image_id AND s.team_id IN {VT}{PS:s})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         inl!("id__in", T::Num, "t.id"),
@@ -593,7 +593,7 @@ pub static ANNOTATION_MEDIA_FILE: Spec = Spec {
     table: "annotations_annotationmediafile",
     perm: ("annotations", "annotationmediafile"),
     fields: &[id(), f("name", "name", K::Str), f("media_file_type", "media_file_type", K::Int), f("file", "file", K::File), fk("annotation", "annotation_id", "Annotation", true)],
-    scope: "EXISTS (SELECT 1 FROM annotations_annotation a JOIN images_image i ON i.id = a.image_id JOIN images_imageset s ON s.id = i.image_set_id WHERE a.id = t.annotation_id AND s.team_id IN {VT})",
+    scope: "EXISTS (SELECT 1 FROM annotations_annotation a JOIN images_image i ON i.id = a.image_id JOIN images_imageset s ON s.id = i.image_set_id WHERE a.id = t.annotation_id AND s.team_id IN {VT}{PS:s})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         eq!("name", T::Str, "t.name"),
@@ -609,7 +609,7 @@ pub static VERIFICATION: Spec = Spec {
     table: "annotations_verification",
     perm: ("annotations", "verification"),
     fields: &[id(), fk("annotation", "annotation_id", "Annotation", true), fk("user", "user_id", "User", true), f("time", "time", K::Dt), f("verified", "verified", K::Bool)],
-    scope: "EXISTS (SELECT 1 FROM annotations_annotation a JOIN images_image i ON i.id = a.image_id JOIN images_imageset s ON s.id = i.image_set_id WHERE a.id = t.annotation_id AND s.team_id IN {VT})",
+    scope: "EXISTS (SELECT 1 FROM annotations_annotation a JOIN images_image i ON i.id = a.image_id JOIN images_imageset s ON s.id = i.image_set_id WHERE a.id = t.annotation_id AND s.team_id IN {VT}{PS:s})",
     filters: &[
         eq!("id", T::Num, "t.id"),
         mc!("annotation", "annotations_annotation", "t.annotation_id"),

@@ -37,11 +37,13 @@ async fn visible_image(s: &AppState, p: &Principal, image: i64) -> ApiResult<i64
     sqlx::query_scalar(
         "SELECT i.image_set_id::bigint FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
          WHERE i.id::bigint = $1 AND st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 \
-           AND ($3::bigint[] IS NULL OR team_id = ANY($3)))",
+           AND ($3::bigint[] IS NULL OR team_id = ANY($3))) \
+         AND ($4::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($4)))",
     )
     .bind(image)
     .bind(viewer.id)
     .bind(teams)
+    .bind(viewer.token_products)
     .fetch_optional(&s.pool)
     .await
     .map_err(db_err)?

@@ -442,7 +442,8 @@ async fn jobs_list(State(s): State<AppState>, headers: HeaderMap, uri: Uri) -> A
     let rows = sqlx::query(&job_select(
         "WHERE ($1::text IS NULL OR j.status = $1) AND ($2::bigint IS NULL OR j.source = $2 OR j.target = $2) \
            AND j.source IN (SELECT i.id FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
-               WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $3 AND ($4::bigint[] IS NULL OR team_id = ANY($4)))) \
+               WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $3 AND ($4::bigint[] IS NULL OR team_id = ANY($4))) \
+               AND ($5::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($5)))) \
          ORDER BY j.id DESC LIMIT 200",
         JOB_COLUMNS,
     ))
@@ -450,6 +451,7 @@ async fn jobs_list(State(s): State<AppState>, headers: HeaderMap, uri: Uri) -> A
     .bind(q.get("image").and_then(|v| v.parse::<i64>().ok()))
     .bind(v.id)
     .bind(v.token_teams)
+    .bind(v.token_products)
     .fetch_all(&s.pool)
     .await
     .map_err(db_err)?;

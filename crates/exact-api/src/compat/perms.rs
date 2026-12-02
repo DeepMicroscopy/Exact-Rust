@@ -55,6 +55,9 @@ pub async fn perms(s: &AppState, p: &Principal, set: &SetRow) -> ApiResult<Perms
             return Ok(out);
         }
     }
+    if !p.product_allows_set(&s.pool, set.id).await? {
+        return Ok(out); // a token restricted to other products: no permissions at all
+    }
     if let Some(team) = set.team_id {
         let membership = sqlx::query(
             "SELECT is_admin FROM users_teammembership WHERE team_id = $1 AND user_id = $2",

@@ -306,10 +306,14 @@ async fn do_move(s: &AppState, p: &Principal, image_id: i64, set_id: i64) -> Res
         .map_err(|e| internal(e.body.to_string()))?
         .ok_or_else(not_found)?;
     // users only see the sets of their teams
-    for t in [source.team, target.team] {
+    for (t, set) in [(source.team, source.id), (target.team, target.id)] {
         if !is_member(s, p, t)
             .await
             .map_err(|e| internal(e.body.to_string()))?
+            || !p
+                .product_allows_set(&s.pool, set)
+                .await
+                .map_err(|e| internal(e.body.to_string()))?
         {
             return Err(Fail(StatusCode::NOT_FOUND, "Image set not found.".into()));
         }
@@ -420,10 +424,13 @@ async fn targets(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Res
     let rows = sqlx::query(
         "SELECT st.id, st.name, t.name FROM images_imageset st JOIN users_team t ON t.id = st.team_id \
          WHERE NOT st.image_lock AND st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $1 \
-           AND ($2::bigint[] IS NULL OR team_id = ANY($2))) ORDER BY t.name, st.name",
+           AND ($2::bigint[] IS NULL OR team_id = ANY($2))) \
+           AND ($3::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($3))) \
+         ORDER BY t.name, st.name",
     )
     .bind(v.id)
     .bind(v.token_teams)
+    .bind(v.token_products)
     .fetch_all(&s.pool)
     .await
     .map_err(db_err)?;

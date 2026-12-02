@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use exact_core::Result;
 use sqlx::PgPool;
 
-pub const MIGRATIONS: [&str; 16] = [
+pub const MIGRATIONS: [&str; 17] = [
     include_str!("../migrations/0001_sessions.sql"),
     include_str!("../migrations/0002_session_impersonation.sql"),
     include_str!("../migrations/0003_challenges_invitations.sql"),
@@ -23,6 +23,7 @@ pub const MIGRATIONS: [&str; 16] = [
     include_str!("../migrations/0014_plugin_seen.sql"),
     include_str!("../migrations/0015_type_group.sql"),
     include_str!("../migrations/0016_token_scope.sql"),
+    include_str!("../migrations/0017_token_products.sql"),
 ];
 
 /// Whether the tables that every request needs exist: the account flags (`exact_rust_user_flags` with `welcomed_at`, read by each

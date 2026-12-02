@@ -95,13 +95,15 @@ pub(crate) async fn claim_plugin(
              AND NOT EXISTS (SELECT 1 FROM processing_pluginresult r WHERE r.job_id = q.id) \
              AND q.image_id IN (SELECT i.id FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
                  WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $3 \
-                   AND ($4::bigint[] IS NULL OR team_id = ANY($4)))) \
+                   AND ($4::bigint[] IS NULL OR team_id = ANY($4))) \
+                 AND ($5::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($5)))) \
            ORDER BY q.created_time, q.id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id",
     )
     .bind(worker)
     .bind(plugin.map(|v| v as i32))
     .bind(viewer.id)
     .bind(teams)
+    .bind(viewer.token_products)
     .fetch_optional(&s.pool)
     .await
     .map_err(db_err)?;
@@ -180,11 +182,13 @@ async fn owned_job(
            AND q.plugin_id IN (SELECT id FROM processing_plugin WHERE plugin_type = 1) \
            AND q.image_id IN (SELECT i.id FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
                WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 \
-                 AND ($3::bigint[] IS NULL OR team_id = ANY($3))))",
+                 AND ($3::bigint[] IS NULL OR team_id = ANY($3))) \
+               AND ($4::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($4))))",
     )
     .bind(id)
     .bind(viewer.id)
     .bind(teams)
+    .bind(viewer.token_products)
     .fetch_optional(&s.pool)
     .await
     .map_err(db_err)?

@@ -28,11 +28,13 @@ async fn visible(s: &AppState, p: &Principal, id: i64) -> ApiResult<()> {
     let ok: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
          WHERE i.id = $1 AND st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 \
-           AND ($3::bigint[] IS NULL OR team_id = ANY($3))))",
+           AND ($3::bigint[] IS NULL OR team_id = ANY($3))) \
+         AND ($4::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($4))))",
     )
     .bind(id)
     .bind(v.id)
     .bind(v.token_teams)
+    .bind(v.token_products)
     .fetch_one(&s.pool)
     .await
     .map_err(db_err)?;
@@ -55,15 +57,18 @@ async fn related(
     let p = require_user(authenticate(&s, &headers, &Method::GET).await?)?;
     visible(&s, &p, id).await?;
     let v = p.viewer();
-    const VISIBLE: &str = "st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 AND ($3::bigint[] IS NULL OR team_id = ANY($3)))";
-    let (pool, uid, teams) = (&s.pool, v.id, v.token_teams.clone());
+    const VISIBLE: &str = "st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 AND ($3::bigint[] IS NULL OR team_id = ANY($3))) \
+         AND ($4::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($4)))";
+    let (pool, uid, teams, products) = (&s.pool, v.id, v.token_teams.clone(), v.token_products.clone());
     let q = |sql: String| {
         let teams = teams.clone();
+        let products = products.clone();
         async move {
             sqlx::query(&sql)
                 .bind(id)
                 .bind(uid)
                 .bind(teams)
+                .bind(products)
                 .fetch_all(pool)
                 .await
         }

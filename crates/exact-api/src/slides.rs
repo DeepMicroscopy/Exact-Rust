@@ -274,11 +274,13 @@ async fn image_of(s: &AppState, p: &Principal, id: &str) -> ApiResult<ImageRow> 
         "SELECT i.id, i.name, i.filename, i.depth, i.width, i.height, s.path, s.id FROM images_image i \
          JOIN images_imageset s ON s.id = i.image_set_id \
          WHERE i.id = $1 AND s.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2 \
-           AND ($3::bigint[] IS NULL OR team_id = ANY($3)))",
+           AND ($3::bigint[] IS NULL OR team_id = ANY($3))) \
+         AND (   $4::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = s.id AND pi.product_id = ANY($4)))",
     )
     .bind(id)
     .bind(v.id)
     .bind(v.token_teams)
+    .bind(v.token_products)
     .fetch_optional(&s.pool)
     .await
     .map_err(db_err)?

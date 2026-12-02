@@ -266,6 +266,10 @@ fn text(d: &Map<String, Value>, key: &str, max: usize) -> ApiResult<Option<Optio
 
 async fn team_may_create(s: &AppState, p: &Principal, team: i64) -> ApiResult<bool> {
     if let AuthKind::Token(scope) = &p.kind {
+        // the new set would have no product, so the token could not see it
+        if scope.product_ids.is_some() {
+            return Ok(false);
+        }
         if scope.team_ids.as_ref().is_some_and(|t| !t.contains(&team)) {
             return Ok(false);
         }

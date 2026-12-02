@@ -100,3 +100,25 @@ def test_an_impersonating_administrator_cannot_make_tokens():
         assert c.get("/api/v2/me/tokens").status_code == 403
     finally:
         c.post("/api/v2/auth/stop-impersonating", headers=h)
+
+
+def test_a_token_restricted_to_products_sees_only_their_image_sets():
+    c = client("rt_member")
+    products = c.get("/api/v2/products?fields=id&limit=50").json()["items"]
+    assert products, "rt_member sees products"
+    # a product that is not one of the account's is refused
+    assert c.post("/api/v2/me/tokens", json={"name": "x", "products": [max(p["id"] for p in products) + 1000]}).status_code == 400
+    pid = products[0]["id"]
+    t = c.post("/api/v2/me/tokens", json={"name": "by product", "products": [pid]}).json()
+    try:
+        assert t["products"] == [pid]
+        b = bearer(t["token"])
+        expected = {x["id"] for x in c.get(f"/api/v2/image-sets?product={pid}&fields=id&limit=100").json()["items"]}
+        assert {x["id"] for x in b.get("/api/v2/image-sets?fields=id&limit=100").json()["items"]} == expected
+        assert {x["id"] for x in b.get("/api/v2/products?fields=id&limit=100").json()["items"]} == {pid}
+        everything = {x["id"] for x in c.get("/api/v2/image-sets?fields=id&limit=100").json()["items"]}
+        for other in everything - expected:
+            assert b.get(f"/api/v2/image-sets/{other}").status_code == 404
+    finally:
+        c.delete(f"/api/v2/me/tokens/{t['id']}")
+        c.delete(f"/api/v2/me/tokens/{t['id']}")

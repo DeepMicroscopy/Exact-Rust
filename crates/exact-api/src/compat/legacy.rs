@@ -134,6 +134,7 @@ pub(super) async fn login(s: &AppState, headers: &HeaderMap) -> ApiResult<Princi
 }
 
 struct SetInfo {
+    id: i64,
     team_id: Option<i64>,
     creator_id: Option<i64>,
     public: bool,
@@ -142,7 +143,7 @@ struct SetInfo {
 
 async fn set_info(s: &AppState, id: i64) -> ApiResult<SetInfo> {
     let r = sqlx::query(
-        "SELECT team_id, creator_id, public, collaboration_type FROM images_imageset WHERE id = $1",
+        "SELECT team_id, creator_id, public, collaboration_type, id FROM images_imageset WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&s.pool)
@@ -154,6 +155,7 @@ async fn set_info(s: &AppState, id: i64) -> ApiResult<SetInfo> {
         creator_id: r.get(1),
         public: r.get(2),
         collaboration_type: r.get(3),
+        id: r.get(4),
     })
 }
 
@@ -163,6 +165,9 @@ async fn can_read(s: &AppState, p: &Principal, info: &SetInfo) -> ApiResult<bool
         if scope.team_ids.as_ref().is_some_and(|t| !t.contains(&team)) {
             return Ok(false); // token restricted to other teams: no permissions at all
         }
+    }
+    if !p.product_allows_set(&s.pool, info.id).await? {
+        return Ok(false);
     }
     if let Some(team) = info.team_id {
         let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users_teammembership WHERE team_id = $1 AND user_id = $2)").bind(team).bind(p.user.id).fetch_one(&s.pool).await.map_err(db_err)?;
@@ -276,6 +281,11 @@ async fn list_imagesets(
     let d = body_json(&body);
     let mut q = sqlx::QueryBuilder::new("SELECT s.id FROM images_imageset s WHERE s.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = ");
     q.push_bind(p.user.id).push(")");
+    if let Some(products) = p.viewer().token_products {
+        q.push(" AND EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = s.id AND pi.product_id = ANY(")
+            .push_bind(products)
+            .push("))");
+    }
     if let Some(id) = d.get("id").and_then(Value::as_i64).filter(|i| *i > 0) {
         q.push(" AND s.id = ").push_bind(id);
     }

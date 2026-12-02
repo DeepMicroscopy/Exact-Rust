@@ -200,6 +200,22 @@ fn push_tpl(qb: &mut QueryBuilder<'_, Postgres>, tpl: &str, vals: &[V], viewer: 
             }
             qb.push(")");
             rest = &rest[i + 4..];
+        } else if rest[i..].starts_with("{PS:") || rest[i..].starts_with("{PP:") {
+            // a product-restricted token: ` AND <set has one of the products>` (alias after the colon) or ` AND <product id> in them`
+            let end = rest[i..].find('}').map_or(rest.len(), |e| i + e);
+            let what = &rest[i + 4..end];
+            if let Some(ps) = &viewer.token_products {
+                if rest[i..].starts_with("{PS:") {
+                    qb.push(format!(
+                        " AND EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = {what}.id AND pi.product_id = ANY("
+                    ));
+                } else {
+                    qb.push(format!(" AND {what} = ANY("));
+                }
+                qb.push_bind(ps.clone());
+                qb.push(if rest[i..].starts_with("{PS:") { "))" } else { ")" });
+            }
+            rest = &rest[(end + 1).min(rest.len())..];
         } else if rest[i..].starts_with("{}") {
             if let Some(v) = vals.next() {
                 bind(qb, v);
@@ -1035,6 +1051,7 @@ mod tests {
         let viewer = Viewer {
             id: 7,
             token_teams: Some(vec![1, 2]),
+            token_products: None,
         };
         let mut qb = QueryBuilder::new("SELECT 1 WHERE ");
         push_tpl(

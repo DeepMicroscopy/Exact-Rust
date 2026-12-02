@@ -331,10 +331,13 @@ async fn writable_sets(State(s): State<AppState>, headers: HeaderMap) -> ApiResu
     let rows = sqlx::query(
         "SELECT st.id, st.name, t.id, t.name FROM images_imageset st JOIN users_team t ON t.id = st.team_id \
          WHERE NOT st.image_lock AND st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $1 \
-           AND ($2::bigint[] IS NULL OR team_id = ANY($2))) ORDER BY t.name, st.name",
+           AND ($2::bigint[] IS NULL OR team_id = ANY($2))) \
+           AND ($3::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($3))) \
+         ORDER BY t.name, st.name",
     )
     .bind(v.id)
     .bind(v.token_teams)
+    .bind(v.token_products)
     .fetch_all(&s.pool)
     .await
     .map_err(db_err)?;

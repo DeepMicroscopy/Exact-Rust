@@ -79,10 +79,11 @@ fn object(body: &[u8]) -> ApiResult<Map<String, Value>> {
 
 /// Images of the caller's teams, as a SQL condition on `image_id` (`$1` user, `$2` token teams are bound by the callers
 /// that use it with the given parameter numbers).
-fn visible(user: &str, teams: &str) -> String {
+fn visible(user: &str, teams: &str, products: &str) -> String {
+    let in_products = exact_db::users::set_in_products("st.id", products);
     format!(
         "SELECT i.id FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
-         WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = {user} AND ({teams}::bigint[] IS NULL OR team_id = ANY({teams})))"
+         WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = {user} AND ({teams}::bigint[] IS NULL OR team_id = ANY({teams}))) AND {in_products}"
     )
 }
 
@@ -465,7 +466,7 @@ pub(crate) async fn list_items(
         "SELECT {JOB_COLUMNS} FROM exact_rust_segmentation_job q WHERE q.image_id IN ({}) \
          AND ($3::bigint IS NULL OR q.image_id = $3) AND ($4::text IS NULL OR q.status = $4) \
          ORDER BY q.created_at DESC, q.id DESC LIMIT {}",
-        visible("$1", "$2"),
+        visible("$1", "$2", "$5"),
         limit.clamp(1, 500)
     );
     let rows = sqlx::query(&sql)
@@ -473,6 +474,7 @@ pub(crate) async fn list_items(
         .bind(v.token_teams)
         .bind(image)
         .bind(status)
+        .bind(v.token_products)
         .fetch_all(&s.pool)
         .await
         .map_err(db_err)?;
@@ -588,13 +590,14 @@ async fn claim_h(
              AND ($2::text[] IS NULL OR c.segmenter = ANY($2)) \
              AND c.image_id IN ({}) \
            ORDER BY c.created_at, c.id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING {JOB_COLUMNS}",
-        visible("$3", "$4")
+        visible("$3", "$4", "$5")
     );
     let row = sqlx::query(&sql)
         .bind(&worker)
         .bind(names)
         .bind(v.id)
         .bind(v.token_teams)
+        .bind(v.token_products)
         .fetch_optional(&s.pool)
         .await
         .map_err(db_err)?;

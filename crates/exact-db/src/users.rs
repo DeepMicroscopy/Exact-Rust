@@ -131,6 +131,20 @@ pub async fn pat_team_ids(pool: &PgPool, pat_id: i64) -> Result<Vec<i64>> {
         .map_err(internal)
 }
 
+/// Products a token is restricted to; empty = unrestricted.
+pub async fn pat_product_ids(pool: &PgPool, pat_id: i64) -> Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT product_id FROM exact_rust_token_product WHERE token_id = $1 ORDER BY product_id")
+        .bind(pat_id)
+        .fetch_all(pool)
+        .await
+        .map_err(internal)
+}
+
+/// SQL: the image set `set_expr` has one of the products in the bound list `param` (a `bigint[]`, NULL = no restriction).
+pub fn set_in_products(set_expr: &str, param: &str) -> String {
+    format!("({param}::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = {set_expr} AND pi.product_id = ANY({param})))")
+}
+
 pub async fn touch_pat(pool: &PgPool, pat_id: i64) -> Result<()> {
     sqlx::query("UPDATE users_personalaccesstoken SET last_used_at = now() WHERE id = $1")
         .bind(pat_id)
@@ -248,6 +262,8 @@ fn like_contains(s: &str) -> String {
 pub struct Viewer {
     pub id: i64,
     pub token_teams: Option<Vec<i64>>,
+    /// The products of a product-restricted token: only image sets that have one of them are visible.
+    pub token_products: Option<Vec<i64>>,
 }
 
 fn viewer_teams(qb: &mut QueryBuilder<'_, Postgres>, viewer: &Viewer) {

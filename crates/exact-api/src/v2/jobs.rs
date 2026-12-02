@@ -162,7 +162,8 @@ async fn list_h(State(s): State<AppState>, headers: HeaderMap, uri: Uri) -> ApiR
         .clamp(1, 500);
     let v = p.viewer();
     let visible = "IN (SELECT i.id FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
-         WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $4 AND ($5::bigint[] IS NULL OR team_id = ANY($5))))";
+         WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $4 AND ($5::bigint[] IS NULL OR team_id = ANY($5))) \
+         AND ($6::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($6))))";
     let sql = format!(
         "SELECT * FROM ( \
            SELECT CASE pl.plugin_type WHEN 2 THEN 'registration' ELSE 'plugin' END AS kind, q.id::bigint AS id, ({status}) AS status, \
@@ -196,6 +197,7 @@ async fn list_h(State(s): State<AppState>, headers: HeaderMap, uri: Uri) -> ApiR
             .bind(q.get("image").and_then(|v| v.parse::<i64>().ok()))
             .bind(v.id)
             .bind(v.token_teams)
+            .bind(v.token_products)
             .fetch_all(&s.pool)
             .await
             .map_err(db_err)?

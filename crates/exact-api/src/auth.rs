@@ -69,6 +69,8 @@ pub struct TokenScope {
     pub read_only: bool,
     /// None = all teams of the user.
     pub team_ids: Option<BTreeSet<i64>>,
+    /// None = all products. Otherwise only image sets with one of these products (and these products and their annotation types).
+    pub product_ids: Option<BTreeSet<i64>>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +91,24 @@ pub struct Principal {
 }
 
 impl Principal {
+    /// Whether the image set is within the products of a product-restricted token (always, for everybody else): it has one of them.
+    pub async fn product_allows_set(&self, pool: &sqlx::PgPool, set: i64) -> Result<bool, ApiError> {
+        let AuthKind::Token(TokenScope {
+            product_ids: Some(products),
+            ..
+        }) = &self.kind
+        else {
+            return Ok(true);
+        };
+        let products: Vec<i64> = products.iter().copied().collect();
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM administration_product_imagesets WHERE imageset_id = $1 AND product_id = ANY($2))")
+            .bind(set)
+            .bind(products)
+            .fetch_one(pool)
+            .await
+            .map_err(crate::compat::engine::db_err)
+    }
+
     pub fn viewer(&self) -> exact_db::users::Viewer {
         let token_teams = match &self.kind {
             AuthKind::Token(TokenScope {
@@ -96,9 +116,17 @@ impl Principal {
             }) => Some(t.iter().copied().collect()),
             _ => None,
         };
+        let token_products = match &self.kind {
+            AuthKind::Token(TokenScope {
+                product_ids: Some(t),
+                ..
+            }) => Some(t.iter().copied().collect()),
+            _ => None,
+        };
         exact_db::users::Viewer {
             id: self.user.id,
             token_teams,
+            token_products,
         }
     }
 }
@@ -240,11 +268,16 @@ async fn token_auth(
         .await?
         .into_iter()
         .collect();
+    let products: BTreeSet<i64> = users::pat_product_ids(&state.pool, pat.id)
+        .await?
+        .into_iter()
+        .collect();
     Ok(Principal {
         user,
         kind: AuthKind::Token(TokenScope {
             read_only: pat.read_only,
             team_ids: (!teams.is_empty()).then_some(teams),
+            product_ids: (!products.is_empty()).then_some(products),
         }),
     })
 }
