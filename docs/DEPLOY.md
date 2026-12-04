@@ -149,7 +149,9 @@ lists the processes stuck in disk waits; `iostat -x 1` shows how busy the disks 
 What the server does about it:
 * thumbnails are rendered a few at a time (`EXACT_THUMBNAIL_JOBS`, default 4; the CZI / VSI / DICOM ones through the Python helper have a queue of their own,
   `SLIDEIO_WORKERS`, default 4), a thumbnail asked for twice at once is rendered once, a file that cannot be read is not tried again for five minutes,
-  and a thumbnail does not open a pool of handles or push the slides being viewed out of the cache;
+  and a thumbnail does not open a pool of handles or push the slides being viewed out of the cache; a thumbnail of a level larger than 16 megapixels (a slide with no
+  small pyramid level) is read in bands, so that its memory is a band and not the whole level; uploaded files are opened for their registration three at a time
+  (`EXACT_UPLOAD_OPEN_JOBS`);
 * a rendered thumbnail is a small file in `EXACT_CACHE_DIR/thumbnails` and a browser keeps it: only the first look is slow;
 * the home page draws 48 image sets at first (scrolling to the end of the list adds more).
 

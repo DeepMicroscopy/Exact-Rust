@@ -478,6 +478,20 @@ async fn first_bytes_digest(path: &FsPath) -> Option<Vec<u8>> {
     Some(Sha512::digest(&buf[..n]).to_vec())
 }
 
+/// Slide files being opened for their registration at once (`EXACT_UPLOAD_OPEN_JOBS`, default 3).
+fn open_permits() -> &'static tokio::sync::Semaphore {
+    static S: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        tokio::sync::Semaphore::new(
+            std::env::var("EXACT_UPLOAD_OPEN_JOBS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|&n| n > 0)
+                .unwrap_or(3),
+        )
+    })
+}
+
 /// Creates the database rows for a stored file: auxiliary file or image (read through the slide readers).
 async fn register(
     s: &AppState,
@@ -522,6 +536,8 @@ async fn register(
         };
     }
     let owned = path.to_string_lossy().to_string();
+    // opening a slide reads its metadata and (VSI, CZI, big TIFF) can be heavy: with many files uploaded at once, only a few at a time
+    let _open = open_permits().acquire().await;
     let info = tokio::task::spawn_blocking(move || {
         let slide = exact_wsi::formats::open(&owned).map_err(|e| e.to_string())?;
         let (w, h) = *slide.level_dimensions().first().ok_or("no levels")?;

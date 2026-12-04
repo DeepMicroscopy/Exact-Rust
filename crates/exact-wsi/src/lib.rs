@@ -162,6 +162,9 @@ pub trait SlideExt: Slide {
         let ds = (w as f64 / size.0 as f64).max(h as f64 / size.1 as f64);
         let level = self.best_level_for_downsample(ds);
         let (lw, lh) = self.level_dimensions()[level];
+        if lw.saturating_mul(lh) > THUMBNAIL_READ_PIXELS {
+            return self.thumbnail_in_bands(size, level);
+        }
         let tile = self.read_region(0, 0, level, lw as u32, lh as u32, 0)?;
         let bg = background(&self.properties());
         let rgb = composite(&tile, bg);
@@ -176,8 +179,63 @@ pub trait SlideExt: Slide {
             image::imageops::FilterType::Lanczos3,
         ))
     }
+
+    /// The thumbnail of a level that is too large to hold in memory (a slide without a small pyramid level: a 100 000 x 100 000
+    /// pixel level would take 40 GB as RGBA): the level is read in bands of rows, each band is reduced to the rows it covers in the
+    /// thumbnail (area average) and only the thumbnail is kept. Memory: one band, `THUMBNAIL_READ_PIXELS` pixels at most.
+    fn thumbnail_in_bands(&self, size: (u32, u32), level: usize) -> Result<image::RgbImage> {
+        let (lw, lh) = self.level_dimensions()[level];
+        let down = self.level_downsamples().get(level).copied().unwrap_or(1.0);
+        let bg = background(&self.properties());
+        let (tw, th) = fit(
+            lw.min(u32::MAX as u64) as u32,
+            lh.min(u32::MAX as u64) as u32,
+            size.0,
+            size.1,
+        );
+        let (tw, th) = (tw.max(1) as usize, th.max(1) as usize);
+        // sums of the source pixels per thumbnail pixel (x is reduced when a band is read, y over the bands)
+        let mut sum = vec![[0u64; 3]; tw * th];
+        let mut count = vec![0u32; tw * th];
+        let band = (THUMBNAIL_READ_PIXELS / lw.max(1)).clamp(1, lh);
+        let mut y = 0u64;
+        while y < lh {
+            let rows = band.min(lh - y);
+            let tile = self.read_region(
+                0,
+                (down * y as f64) as i64,
+                level,
+                lw as u32,
+                rows as u32,
+                0,
+            )?;
+            let rgb = composite(&tile, bg);
+            for (ry, row) in rgb.rows().enumerate() {
+                let ty = ((y + ry as u64) * th as u64 / lh) as usize;
+                for (rx, p) in row.enumerate() {
+                    let i = ty.min(th - 1) * tw + (rx as u64 * tw as u64 / lw) as usize;
+                    for c in 0..3 {
+                        sum[i][c] += p[c] as u64;
+                    }
+                    count[i] += 1;
+                }
+            }
+            y += rows;
+        }
+        let mut out = image::RgbImage::new(tw as u32, th as u32);
+        for (i, p) in out.pixels_mut().enumerate() {
+            let n = count[i].max(1) as u64;
+            for c in 0..3 {
+                p[c] = ((sum[i][c] + n / 2) / n) as u8;
+            }
+        }
+        Ok(out)
+    }
 }
 impl<T: Slide + ?Sized> SlideExt for T {}
+
+/// A pyramid level larger than this (in pixels) is not read at once for a thumbnail, see `thumbnail_in_bands` (16 MP: 64 MB as RGBA).
+const THUMBNAIL_READ_PIXELS: u64 = 16_000_000;
 
 /// PIL `Image.thumbnail` size rule: keep the aspect ratio, never enlarge.
 pub fn fit(w: u32, h: u32, mw: u32, mh: u32) -> (u32, u32) {
@@ -211,4 +269,60 @@ pub fn composite(tile: &RgbaImage, bg: [u8; 3]) -> image::RgbImage {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A single-level slide of 20 000 x 20 000 pixels (a 1.6 GB level as RGBA): left half red, right half blue.
+    struct Huge {
+        biggest: AtomicU64,
+    }
+    impl Slide for Huge {
+        fn level_dimensions(&self) -> Vec<(u64, u64)> {
+            vec![(20_000, 20_000)]
+        }
+        fn level_downsamples(&self) -> Vec<f64> {
+            vec![1.0]
+        }
+        fn best_level_for_downsample(&self, _d: f64) -> usize {
+            0
+        }
+        fn properties(&self) -> HashMap<String, String> {
+            HashMap::new()
+        }
+        fn read_region(
+            &self,
+            x: i64,
+            _y: i64,
+            _l: usize,
+            w: u32,
+            h: u32,
+            _f: u32,
+        ) -> Result<RgbaImage> {
+            self.biggest
+                .fetch_max(w as u64 * h as u64, Ordering::Relaxed);
+            Ok(RgbaImage::from_fn(w, h, |px, _| {
+                if x + (px as i64) < 10_000 {
+                    image::Rgba([255, 0, 0, 255])
+                } else {
+                    image::Rgba([0, 0, 255, 255])
+                }
+            }))
+        }
+    }
+
+    #[test]
+    fn a_level_too_large_for_memory_is_read_in_bands() {
+        let s = Huge {
+            biggest: AtomicU64::new(0),
+        };
+        let t = s.thumbnail((128, 128)).unwrap();
+        assert_eq!((t.width(), t.height()), (128, 128));
+        assert!(s.biggest.load(Ordering::Relaxed) <= THUMBNAIL_READ_PIXELS);
+        assert_eq!(t.get_pixel(5, 64).0, [255, 0, 0]);
+        assert_eq!(t.get_pixel(122, 64).0, [0, 0, 255]);
+    }
 }
