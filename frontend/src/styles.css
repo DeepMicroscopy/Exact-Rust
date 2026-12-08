@@ -977,3 +977,16 @@ body:has(.viewer-shell) { overscroll-behavior: none; }
 
 /* a slide's thumbnail is shown whole, on white, not cropped to fill the tile (and so not enlarged: no blur) */
 img.thumb.slide-thumb { object-fit: contain; background: #fff; }
+
+/* image information dialog */
+.image-info .info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 22px; margin: 0 0 12px; }
+.image-info .info-grid dt { font-size: 12px; color: var(--muted, #8a93a0); }
+.image-info .info-grid dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.image-info .info-h { margin: 16px 0 8px; font-size: 14px; }
+.image-info .info-filter { width: 100%; margin-bottom: 8px; }
+.image-info .info-scroll { max-height: 42vh; overflow: auto; }
+.image-info .info-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.image-info .info-table th { text-align: left; font-weight: 500; color: var(--muted, #8a93a0); padding: 3px 14px 3px 0; vertical-align: top; white-space: nowrap; width: 1%; }
+.image-info .info-table td { padding: 3px 0; overflow-wrap: anywhere; }
+.image-info .info-table tr + tr > * { border-top: 1px solid rgba(128, 128, 128, 0.15); }
+.image-info .info-levels { margin-bottom: 4px; }

@@ -951,6 +951,15 @@ async fn metadata(
             "mpp_x": num("openslide.mpp-x"), "mpp_y": num("openslide.mpp-y"), "mpp_z": num("openslide.mpp-z"),
             "objective_power": num("openslide.objective-power"), "planes": planes,
             "issues": slide.issues(),
+            // everything the file says about itself (scanner, objective, vendor keys), for the information dialog; long values (XML) are cut
+            "properties": props
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::String(v.chars().take(2000).collect())))
+                .collect::<serde_json::Map<_, _>>(),
+            "levels": slide.level_dimensions().iter().zip(slide.level_downsamples())
+                .map(|(&(lw, lh), d)| json!({"width": lw, "height": lh, "downsample": d}))
+                .collect::<Vec<_>>(),
+            "file_size": std::fs::metadata(&path).map(|m| m.len()).ok(),
             "associated_images": slide.associated_images(),
             "frame_kind": slide.frame_kind().as_str(),
             "frame_labels": slide.frame_labels(),

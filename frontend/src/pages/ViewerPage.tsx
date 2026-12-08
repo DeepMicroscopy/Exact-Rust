@@ -54,6 +54,7 @@ import { CropDialog } from "../components/CropDialog";
 import { AnalysisButton, AnalysisLayers, AnalysisPanel, type ShownEntries } from "../components/AnalysisPanel";
 import { useAnalysis } from "../hooks/useAnalysis";
 import { SlidePictures } from "../components/SlidePictures";
+import { ImageInfo } from "../components/ImageInfo";
 import { PluginResultLayer } from "../viewer-core/pluginResultLayer";
 import { VectorType, type Shape, type TypeStyle } from "../viewer-core/types";
 
@@ -175,6 +176,7 @@ export function ViewerPage() {
   // an NRRD that was uploaded as an image: the viewer cannot show it, the dialog offers the segmentation file instead
   const nrrd = isNrrdName(image.data?.name);
   const [pictures, setPictures] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const meta = useQuery({ queryKey: ["image-meta", id], queryFn: () => api<Meta>(`/api/v2/images/${id}/metadata`), retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2 });
   // the slide itself cannot be read (file or data folder missing, damaged): nothing is ever loaded, so this must be said, not shown as a spinner
   const unreadable = meta.isError && !image.isError && !nrrd;
@@ -1181,10 +1183,18 @@ export function ViewerPage() {
           ?
         </button>
         <AdjustButton open={adjustOpen} active={!isNeutral(adjust)} onClick={() => setAdjustOpen((o) => !o)} />
+        <button className={`btn icon-btn ${infoOpen ? "on" : ""}`} aria-label="Image information" onClick={() => setInfoOpen(true)} title="Information about the image: resolution, objective, size, scanner and everything else the file says" data-testid="image-info">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5.5" />
+            <circle cx="12" cy="7.6" r="0.6" fill="currentColor" />
+          </svg>
+        </button>
         <button className="btn ghost" onClick={() => navigate("/")}>
           Image sets
         </button>
       </header>
+      {infoOpen && <ImageInfo imageId={id} name={image.data?.name ?? ""} onClose={() => setInfoOpen(false)} />}
       {pictures && meta.data?.associated_images && <SlidePictures imageId={id} names={meta.data.associated_images} onClose={() => setPictures(false)} />}
       <GammaFilter gamma={adjust.gamma} />
       <AnalysisLayers shown={shownResults} layerRef={resultLayerRef} />
