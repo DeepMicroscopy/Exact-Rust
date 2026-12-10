@@ -9,6 +9,7 @@ pub mod formats;
 pub mod generator;
 pub mod generic_tiff;
 pub mod mkt;
+pub mod ndpi;
 pub mod nifti;
 pub mod nrrd;
 pub mod ome;

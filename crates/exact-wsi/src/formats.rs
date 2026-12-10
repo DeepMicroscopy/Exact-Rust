@@ -166,9 +166,37 @@ fn open_with(path: &str, light: bool) -> Result<Arc<dyn Slide>> {
             return Ok(Arc::new(g));
         }
     }
+    // Hamamatsu NDPI natively when the file is over 4 GB (32-bit offsets: libopenslide guesses the high bits and fails on files whose
+    // strips are longer than 4 GB), always with EXACT_NDPI_NATIVE=1, never first with 0; otherwise (and when the native reader does not
+    // know the file) libopenslide, and the native reader after it if libopenslide cannot read the file.
+    let mut ndpi_tried = false;
+    if ext == "ndpi" && tiff {
+        let big = f.metadata().is_ok_and(|m| m.len() >= 1 << 32);
+        let first = match std::env::var("EXACT_NDPI_NATIVE").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => big,
+        };
+        if first {
+            ndpi_tried = true;
+            match crate::ndpi::Ndpi::open(path) {
+                Ok(n) => return Ok(Arc::new(n)),
+                Err(e) => {
+                    tracing::info!("NDPI {path}: not read natively ({e}), using libopenslide")
+                }
+            }
+        }
+    }
     // vendor formats (SVS, NDPI, MRXS, Ventana, Leica, DICOM, generic pyramidal TIFF, ...)
     if openslide::available() && openslide::detect_vendor(path).is_some() {
-        return pool(path);
+        match pool(path) {
+            Ok(s) => return Ok(s),
+            Err(e) if ext == "ndpi" && tiff && !ndpi_tried => match crate::ndpi::Ndpi::open(path) {
+                Ok(n) => return Ok(Arc::new(n)),
+                Err(_) => return Err(e),
+            },
+            Err(e) => return Err(e),
+        }
     }
     if matches!(head, [0xff, 0xd8, 0xff, _] | [0x89, b'P', b'N', b'G']) || (tiff && ext != "ndpi") {
         return Ok(Arc::new(PlainImage::open(path)?));
