@@ -50,6 +50,11 @@ pub const TAG_TILE_COUNTS: u16 = 325;
 pub const TAG_SUBIFDS: u16 = 330;
 pub const TAG_JPEG_TABLES: u16 = 347;
 
+/// A directory has a few dozen entries; this is generous for the most crowded ones (private tags of scanners, OME).
+const MAX_IFD_ENTRIES: usize = 4096;
+/// The values stored outside the entries of one directory, together (restart marker and strip tables of a 23 gigapixel slide are ~10 MB).
+const MAX_IFD_BYTES: usize = 512 * 1024 * 1024;
+
 fn type_size(t: u16) -> usize {
     match t {
         1 | 2 | 6 | 7 => 1,
@@ -89,6 +94,14 @@ impl Tiff {
     }
 
     fn rd(&self, off: u64, n: usize) -> Result<Vec<u8>> {
+        // what the file says it holds is not trusted: a size that reaches past the end of the file is refused before anything is allocated
+        // (an NDPI over 4 GB has a header pointer that is only the low 32 bits, and pixel data read as a directory asked for gigabytes)
+        let len = self.file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+        if off.checked_add(n as u64).is_none_or(|end| end > len) {
+            return err(format!(
+                "TIFF read of {n} bytes at {off} is outside the file"
+            ));
+        }
         let mut b = vec![0u8; n];
         self.file
             .read_exact_at(&mut b, off)
@@ -121,8 +134,14 @@ impl Tiff {
     pub fn read_ifd(&self, off: u64) -> Result<Ifd> {
         let (cnt_len, entry_len, val_len) = if self.big { (8, 20, 8) } else { (2, 12, 4) };
         let n = self.uint(&self.rd(off, cnt_len)?) as usize;
+        if n > MAX_IFD_ENTRIES {
+            return err(format!(
+                "TIFF directory at {off}: {n} entries (damaged, or not a directory)"
+            ));
+        }
         let raw = self.rd(off + cnt_len as u64, n * entry_len + val_len)?;
         let mut tags = HashMap::new();
+        let mut budget = MAX_IFD_BYTES;
         for i in 0..n {
             let e = &raw[i * entry_len..(i + 1) * entry_len];
             let tag = self.uint(&e[0..2]) as u16;
@@ -132,7 +151,14 @@ impl Tiff {
             } else {
                 (self.uint(&e[4..8]), &e[8..12])
             };
-            let size = count as usize * type_size(typ);
+            let size = (count as usize).saturating_mul(type_size(typ));
+            if size > val_len {
+                // all values of a directory together are bounded: strip tables and the like are megabytes, never gigabytes
+                if size > budget {
+                    return err(format!("TIFF directory at {off}: tag {tag} asks for {size} bytes (damaged, or not a directory)"));
+                }
+                budget -= size;
+            }
             let data = if size <= val_len {
                 vb[..size].to_vec()
             } else {
@@ -507,5 +533,45 @@ impl Page {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod untrusted_directory_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A file in which the header points at bytes that are not a directory (as the low 32 bits of an NDPI over 4 GB do): the entries ask for
+    /// 3 GB each. It must be refused at once, and not allocate (or read) anything of that size.
+    #[test]
+    fn pixel_data_read_as_a_directory_is_refused() {
+        let dir = std::env::temp_dir().join(format!("exact-tiff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bad.tif");
+        let mut f = std::fs::File::create(&path).unwrap();
+        let mut head = b"II*\0".to_vec();
+        head.extend_from_slice(&16u32.to_le_bytes()); // first directory at 16
+        head.extend_from_slice(&[0u8; 8]);
+        f.write_all(&head).unwrap();
+        f.write_all(&3u16.to_le_bytes()).unwrap(); // 3 entries
+        for tag in [300u16, 301, 302] {
+            f.write_all(&tag.to_le_bytes()).unwrap();
+            f.write_all(&1u16.to_le_bytes()).unwrap(); // BYTE
+            f.write_all(&3_000_000_000u32.to_le_bytes()).unwrap(); // count
+            f.write_all(&20u32.to_le_bytes()).unwrap(); // offset
+        }
+        f.write_all(&[0u8; 64]).unwrap();
+        drop(f);
+        let t = Tiff::open(path.to_str().unwrap()).unwrap();
+        let e = t
+            .read_ifd(t.first_ifd_offset().unwrap())
+            .expect_err("refused");
+        assert!(
+            e.0.contains("damaged") || e.0.contains("outside the file"),
+            "{}",
+            e.0
+        );
+        assert!(t.read_at(0, 1 << 40).is_err()); // a read beyond the file is refused before the buffer is made
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
