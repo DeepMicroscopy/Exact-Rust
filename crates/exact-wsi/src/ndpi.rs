@@ -11,7 +11,13 @@
 
 use crate::{err, Result, Slide, WsiError};
 use image::{RgbImage, RgbaImage};
-use std::{collections::HashMap, fs::File, os::unix::fs::FileExt, sync::Arc, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    os::unix::fs::FileExt,
+    sync::Arc,
+    sync::Mutex,
+};
 
 /// Blocks in which a large region is decoded (a JPEG is at most 65 535 pixels wide, and memory stays small).
 const BLOCK: u32 = 4096;
@@ -295,6 +301,9 @@ struct Intervals {
     per_row: u64,
 }
 
+/// Directories read at most: levels x focal planes (a z-stack of 100 planes has 600).
+const MAX_DIRS: usize = 4096;
+
 struct Level {
     file: Arc<File>,
     width: u64,
@@ -389,7 +398,10 @@ fn decode(jpeg: &[u8]) -> Result<RgbImage> {
 }
 
 pub struct Ndpi {
-    levels: Vec<Level>,
+    /// the levels of every focal plane, by ascending focal position
+    frames: Vec<Vec<Level>>,
+    /// the focal position of every plane in nanometres
+    z_nm: Vec<i64>,
     dims: Vec<(u64, u64)>,
     downs: Vec<f64>,
     props: HashMap<String, String>,
@@ -414,7 +426,7 @@ impl Ndpi {
         loop {
             let (at, next32) = (cur.at, cur.next32 as u64);
             dirs.push(cur);
-            if next32 == 0 || dirs.len() > 64 {
+            if next32 == 0 || dirs.len() > MAX_DIRS {
                 break;
             }
             let Some(next) = (0..=(len >> 32))
@@ -432,15 +444,16 @@ impl Ndpi {
         } else {
             return err("NDPI: not an NDPI file");
         }
-        let mut levels: Vec<(Level, f32)> = Vec::new();
+        // the levels of every focal plane (tag 65424, in nanometres; a file without the tag has one plane at 0)
+        let mut planes: BTreeMap<i64, Vec<(Level, f32)>> = BTreeMap::new();
         let mut macro_img = None;
         for d in &dirs {
             if d.inline(TAG_COMPRESSION) != Some(7) {
                 continue; // the map (uncompressed grey) is not shown
             }
             let lens = d.float(TAG_SOURCE_LENS).unwrap_or(0.0);
-            if lens == 0.0 || d.signed(TAG_FOCAL).is_some_and(|z| z != 0) {
-                continue; // other focal planes are not read
+            if lens == 0.0 {
+                continue;
             }
             let (low_off, low_len) = (
                 d.inline(TAG_STRIP_OFFSET).unwrap_or(0),
@@ -473,7 +486,8 @@ impl Ndpi {
             } else {
                 None
             };
-            levels.push((
+            let z = d.signed(TAG_FOCAL).unwrap_or(0);
+            planes.entry(z as i64).or_default().push((
                 Level {
                     file: f.clone(),
                     width,
@@ -485,12 +499,32 @@ impl Ndpi {
                 lens,
             ));
         }
-        if levels.is_empty() {
+        if planes.is_empty() {
             return err("NDPI: no levels");
         }
-        levels.sort_by_key(|(l, _)| std::cmp::Reverse(l.width));
-        let lens0 = levels[0].1;
-        let dims: Vec<(u64, u64)> = levels.iter().map(|(l, _)| (l.width, l.height)).collect();
+        for l in planes.values_mut() {
+            l.sort_by_key(|(l, _)| std::cmp::Reverse(l.width));
+        }
+        // the plane at 0 (or the middle one) sets the geometry; a plane that is not built the same way is left out
+        let keys: Vec<i64> = planes.keys().copied().collect();
+        let default_frame = keys.iter().position(|&z| z == 0).unwrap_or(keys.len() / 2);
+        let shape = |l: &Vec<(Level, f32)>| -> Vec<(u64, u64)> {
+            l.iter().map(|(l, _)| (l.width, l.height)).collect()
+        };
+        let reference = shape(&planes[&keys[default_frame]]);
+        planes.retain(|_, l| shape(l) == reference);
+        let z_nm: Vec<i64> = planes.keys().copied().collect();
+        let frames: Vec<Vec<Level>> = planes
+            .values_mut()
+            .map(|l| std::mem::take(l).into_iter().map(|(l, _)| l).collect())
+            .collect();
+        let default_frame = z_nm.iter().position(|&z| z == 0).unwrap_or(z_nm.len() / 2);
+        let lens0 = dirs
+            .iter()
+            .find_map(|d| d.float(TAG_SOURCE_LENS).filter(|v| *v > 0.0))
+            .unwrap_or(0.0);
+        let levels = &frames[default_frame];
+        let dims: Vec<(u64, u64)> = levels.iter().map(|l| (l.width, l.height)).collect();
         let (w0, h0) = (dims[0].0 as f64, dims[0].1 as f64);
         let downs: Vec<f64> = dims
             .iter()
@@ -528,7 +562,7 @@ impl Ndpi {
             props.insert("hamamatsu.Reference".into(), r);
         }
         props.insert("openslide.level-count".into(), levels.len().to_string());
-        for (i, (l, _)) in levels.iter().enumerate() {
+        for (i, l) in levels.iter().enumerate() {
             let (tw, th) = l.intervals.as_ref().map_or((l.width, l.height), |iv| {
                 (iv.tile.0 as u64, iv.tile.1 as u64)
             });
@@ -574,8 +608,12 @@ impl Ndpi {
                 }
             }
         }
+        if frames.len() > 1 {
+            props.insert("hamamatsu.FocalPlanes".into(), frames.len().to_string());
+        }
         Ok(Self {
-            levels: levels.into_iter().map(|(l, _)| l).collect(),
+            frames,
+            z_nm,
             dims,
             downs,
             props,
@@ -663,6 +701,33 @@ impl Slide for Ndpi {
     fn properties(&self) -> HashMap<String, String> {
         self.props.clone()
     }
+    fn frame_count(&self) -> u32 {
+        self.frames.len() as u32
+    }
+    fn frame_kind(&self) -> crate::FrameKind {
+        if self.frames.len() > 1 {
+            crate::FrameKind::ZStack
+        } else {
+            crate::FrameKind::None
+        }
+    }
+    fn frame_labels(&self) -> Vec<String> {
+        if self.frames.len() < 2 {
+            return Vec::new();
+        }
+        self.z_nm
+            .iter()
+            .map(|&z| format!("z={} µm", z as f64 / 1000.0))
+            .collect()
+    }
+    fn z_positions(&self) -> Option<(Vec<f64>, String)> {
+        (self.frames.len() > 1).then(|| {
+            (
+                self.z_nm.iter().map(|&z| z as f64 / 1000.0).collect(),
+                "µm".to_string(),
+            )
+        })
+    }
     fn associated_images(&self) -> Vec<String> {
         self.macro_.iter().map(|_| "macro".to_string()).collect()
     }
@@ -679,10 +744,9 @@ impl Slide for Ndpi {
         level: usize,
         w: u32,
         h: u32,
-        _frame: u32,
+        frame: u32,
     ) -> Result<RgbaImage> {
-        let lv = self
-            .levels
+        let lv = self.frames[(frame as usize).min(self.frames.len() - 1)]
             .get(level)
             .ok_or_else(|| WsiError("Invalid level".into()))?;
         let ds = self.downs[level];
@@ -774,16 +838,16 @@ mod tests {
         assert_eq!(n.associated_image("macro").unwrap().dimensions(), (96, 32));
         // level 0 has restart intervals (tiles of 128 x 8), level 1 has none
         assert_eq!(
-            n.levels[0].intervals.as_ref().map(|i| i.tile),
+            n.frames[0][0].intervals.as_ref().map(|i| i.tile),
             Some((128, 8))
         );
-        assert!(n.levels[1].intervals.is_none());
+        assert!(n.frames[0][1].intervals.is_none());
     }
 
     #[test]
     fn a_region_equals_the_same_part_of_the_whole_level() {
         let n = Ndpi::open(FIXTURE).unwrap();
-        let whole = reference(&n.levels[0]);
+        let whole = reference(&n.frames[0][0]);
         // not aligned to the intervals, spanning several tiles in both directions
         for (x, y, w, h) in [
             (100u32, 37u32, 200u32, 90u32),
@@ -808,7 +872,7 @@ mod tests {
     #[test]
     fn a_level_without_restart_intervals_and_the_edges_of_the_slide() {
         let n = Ndpi::open(FIXTURE).unwrap();
-        let whole = reference(&n.levels[1]);
+        let whole = reference(&n.frames[0][1]);
         // level 1: the location is in level-0 pixels (x2)
         let r = n.read_region(40, 20, 1, 60, 30, 0).unwrap();
         for (px, py, p) in r.enumerate_pixels() {
@@ -825,5 +889,33 @@ mod tests {
                 .get_pixel(3, 3)[3],
             0
         );
+    }
+
+    #[test]
+    fn focal_planes_are_the_frames_of_a_z_stack() {
+        let n = Ndpi::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/tiny_z.ndpi"
+        ))
+        .unwrap();
+        // three planes, the levels of the one at 0 are the pyramid
+        assert_eq!(n.frame_count(), 3);
+        assert_eq!(n.frame_kind(), crate::FrameKind::ZStack);
+        assert_eq!(n.level_dimensions(), vec![(512, 256), (256, 128)]);
+        assert_eq!(
+            n.z_positions(),
+            Some((vec![-0.5, 0.0, 0.5], "µm".to_string()))
+        );
+        assert_eq!(n.frame_labels(), vec!["z=-0.5 µm", "z=0 µm", "z=0.5 µm"]);
+        // every plane has its own picture (the fixture shifts the red channel by 40 per plane)
+        let red = |f| n.read_region(100, 50, 0, 8, 8, f).unwrap().get_pixel(0, 0)[0] as i32;
+        assert!((red(1) - red(0) - 40).abs() <= 3, "{} {}", red(0), red(1));
+        assert!((red(2) - red(1) - 40).abs() <= 3);
+        // a frame past the end is the last one
+        assert_eq!(red(9), red(2));
+        // the stack without the focal tag is a single image
+        let one = Ndpi::open(FIXTURE).unwrap();
+        assert_eq!(one.frame_count(), 1);
+        assert!(one.z_positions().is_none());
     }
 }

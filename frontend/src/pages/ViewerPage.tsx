@@ -145,6 +145,7 @@ export function ViewerPage() {
   const [pos, setPosState] = useState(0); // (fractional) frame position
   const posRef = useRef(0);
   const frameFor = useRef<number | null>(null);
+  const defaultFor = useRef<number | null>(null);
   const anim = useRef(0);
   const [plane, setPlane] = useState(() => {
     const p = Number(search.get("plane"));
@@ -171,7 +172,7 @@ export function ViewerPage() {
 
   const image = useQuery({
     queryKey: ["image", id],
-    queryFn: () => api<ImageSummary>(`/api/v2/images/${id}?fields=id,name,width,height,frames,depth,image_set,mpp,crop_source,crop_x,crop_y,crop_frame`),
+    queryFn: () => api<ImageSummary>(`/api/v2/images/${id}?fields=id,name,width,height,frames,default_frame,depth,image_set,mpp,crop_source,crop_x,crop_y,crop_frame`),
   });
   // an NRRD that was uploaded as an image: the viewer cannot show it, the dialog offers the segmentation file instead
   const nrrd = isNrrdName(image.data?.name);
@@ -625,6 +626,11 @@ export function ViewerPage() {
     }
     const wanted = Number(search.get("frame"));
     if (search.get("frame") && Number.isFinite(wanted) && frameFor.current !== id) posRef.current = wanted; // opened from a crop: its frame
+    // a stack opens on its default frame (the focal plane at 0), unless the link names one
+    if (defaultFor.current !== id && image.data && frames > 1) {
+      defaultFor.current = id;
+      if (!search.get("frame")) posRef.current = image.data.default_frame ?? 0;
+    }
     frameFor.current = id;
     const start = Math.min(Math.round(posRef.current), Math.max(frames - 1, 0));
     posRef.current = start;

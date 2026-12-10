@@ -27,6 +27,8 @@ export interface ImageSummary {
   width: number;
   height: number;
   frames: number;
+  /** the frame a stack opens on (the focal plane at 0, else the middle one) */
+  default_frame?: number;
   depth: number;
   image_set: number;
   mpp?: number;
