@@ -220,6 +220,7 @@ function TeamPanel({ teamId, name, manage, me, selfId, onGone }: { teamId: numbe
   const memberIds = new Set((members.data ?? []).map((m) => m.id));
   const addable = (allUsers.data ?? []).filter((u) => u.is_active && !memberIds.has(u.id));
   const [adding, setAdding] = useState("");
+  const [addWho, setAddWho] = useState("");
   const pending = (invitations.data ?? []).filter((i) => i.status === "pending" && i.team_ids.includes(teamId));
   return (
     <div className="team-panel">
@@ -291,6 +292,20 @@ function TeamPanel({ teamId, name, manage, me, selfId, onGone }: { teamId: numbe
             Add
           </button>
         </div>
+      )}
+      {manage && (
+        <form
+          className="row-inline"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (addWho.trim()) run(async () => { await api(`/api/v2/teams/${teamId}/members`, { method: "POST", json: { user: addWho.trim() } }); setAddWho(""); });
+          }}
+        >
+          <input value={addWho} onChange={(e) => setAddWho(e.target.value)} placeholder="Username or e-mail of an existing user" aria-label="Username or e-mail of an existing user" data-testid="add-by-name" size={36} />
+          <button className="btn" type="submit" disabled={!addWho.trim()}>
+            Add to team
+          </button>
+        </form>
       )}
       {manage && (
         <>

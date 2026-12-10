@@ -41,6 +41,10 @@ pub fn routes() -> Router<AppState> {
             "/api/v2/teams/{id}/members/{user}",
             put(member_put).delete(member_delete),
         )
+        .route(
+            "/api/v2/teams/{id}/members",
+            axum::routing::post(member_add),
+        )
         .route("/api/v2/admin/me", axum::routing::get(admin_me))
         .route(
             "/api/v2/admin/users/{id}/profile",
@@ -132,6 +136,8 @@ async fn serialized(
 struct TeamAccess {
     member: bool,
     admin: bool,
+    /// Site admins manage the members of every team, member or not.
+    site_admin: bool,
 }
 
 async fn team_access(s: &AppState, p: &Principal, team: i64) -> ApiResult<Option<TeamAccess>> {
@@ -148,6 +154,7 @@ async fn team_access(s: &AppState, p: &Principal, team: i64) -> ApiResult<Option
             return Ok(Some(TeamAccess {
                 member: false,
                 admin: false,
+                site_admin: false,
             }));
         }
     }
@@ -162,6 +169,7 @@ async fn team_access(s: &AppState, p: &Principal, team: i64) -> ApiResult<Option
     Ok(Some(TeamAccess {
         member: m.is_some(),
         admin: m == Some(true),
+        site_admin: users::is_site_admin(&s.pool, p.user.id).await?,
     }))
 }
 
@@ -301,7 +309,7 @@ async fn member_put(
     let p = require_user(authenticate(&s, &headers, &Method::PUT).await?)?;
     let access = team_access(&s, &p, team).await?;
     let access = access
-        .filter(|a| a.member)
+        .filter(|a| a.member || a.site_admin)
         .ok_or_else(|| ApiError::not_found("Not found."))?;
     let d = object(&body)?;
     let is_admin = flag(d.get("is_admin"));
@@ -314,7 +322,7 @@ async fn member_put(
     .map_err(db_err)?;
     // any member may grant admin while nobody is admin; otherwise only admins manage members
     let may_promote_only = admins == 0 && is_admin == Some(true);
-    if !access.admin && !may_promote_only {
+    if !access.admin && !access.site_admin && !may_promote_only {
         return Err(forbidden("Only team admins can manage the members."));
     }
     if is_admin == Some(false) && user == p.user.id {
@@ -366,6 +374,90 @@ async fn member_put(
         .into_response())
 }
 
+/// A team admin (or site admin) adds an existing account by its exact username or e-mail address; the list of all
+/// users stays closed to team admins. The new member is no admin.
+async fn member_add(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(team): Path<i64>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let p = require_user(authenticate(&s, &headers, &Method::POST).await?)?;
+    let access = team_access(&s, &p, team).await?;
+    let access = access
+        .filter(|a| a.member || a.site_admin)
+        .ok_or_else(|| ApiError::not_found("Not found."))?;
+    if !access.admin && !access.site_admin {
+        return Err(forbidden("Only team admins can manage the members."));
+    }
+    let d = object(&body)?;
+    let who = d
+        .get("user")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if who.is_empty() {
+        return Err(field_err("user", "Enter a username or an e-mail address."));
+    }
+    let mut found: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM users_user WHERE is_active AND username = $1")
+            .bind(who)
+            .fetch_all(&s.pool)
+            .await
+            .map_err(db_err)?;
+    if found.is_empty() {
+        found = sqlx::query_scalar(
+            "SELECT id FROM users_user WHERE is_active AND email <> '' AND lower(email) = lower($1)",
+        )
+        .bind(who)
+        .fetch_all(&s.pool)
+        .await
+        .map_err(db_err)?;
+    }
+    let user = match found.as_slice() {
+        [one] => *one,
+        [] => {
+            return Err(ApiError::not_found(
+                "No active user with this username or e-mail address.",
+            ))
+        }
+        _ => {
+            return Err(field_err(
+                "user",
+                "Several users share this e-mail address; use the username.",
+            ))
+        }
+    };
+    let n = sqlx::query(
+        "INSERT INTO users_teammembership (is_admin, team_id, user_id)
+         SELECT false, $1, $2
+         WHERE NOT EXISTS (SELECT 1 FROM users_teammembership WHERE team_id = $1 AND user_id = $2)",
+    )
+    .bind(team)
+    .bind(user)
+    .execute(&s.pool)
+    .await
+    .map_err(db_err)?
+    .rows_affected();
+    if n == 0 {
+        return Err(ApiError::detail(
+            StatusCode::CONFLICT,
+            "This user is already in the team.",
+        ));
+    }
+    tracing::info!(
+        by = p.user.id,
+        team,
+        user,
+        "member added by username or e-mail"
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"team": team, "user": user, "is_admin": false})),
+    )
+        .into_response())
+}
+
 async fn member_delete(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -374,9 +466,9 @@ async fn member_delete(
     let p = require_user(authenticate(&s, &headers, &Method::DELETE).await?)?;
     let access = team_access(&s, &p, team).await?;
     let access = access
-        .filter(|a| a.member)
+        .filter(|a| a.member || a.site_admin)
         .ok_or_else(|| ApiError::not_found("Not found."))?;
-    if user != p.user.id && !access.admin {
+    if user != p.user.id && !access.admin && !access.site_admin {
         return Err(forbidden(
             "You do not have the permission to kick other users from this team.",
         ));
