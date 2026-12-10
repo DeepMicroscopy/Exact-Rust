@@ -155,6 +155,22 @@ try {
   await page.locator('[data-testid="screening-minimize"]').click();
   await page.waitForSelector('[data-testid="screening-map"]');
   await seen("expanded again");
+  // a downsample: the window of 500 x 400 screen pixels covers 4 times as much of the slide
+  await page.getByRole("button", { name: "Settings…" }).click();
+  await page.waitForSelector('[data-testid="screening-ds"]');
+  const options = await page.locator('[data-testid="screening-ds"] option').allInnerTexts();
+  check(options.length === 4 && /^1×/.test(options[0]) && /^8×/.test(options[3]), "the downsample menu offers 1×, 2×, 4× and 8×: " + options.join(" | "));
+  await page.locator('[data-testid="screening-ds"]').selectOption("4");
+  await page.locator('[data-testid="screening-w"]').fill("500");
+  await page.locator('[data-testid="screening-h"]').fill("400");
+  await page.locator('[data-testid="screening-start"]').click();
+  await page.waitForSelector('[data-testid="screening-map"]');
+  const dims = await page.evaluate(async (id) => {
+    const m = await (await fetch(`/api/v2/images/${id}/screening`)).json();
+    const img = await (await fetch(`/api/v2/images/${id}?fields=width,height`)).json();
+    return { w: m.x_resolution, h: m.y_resolution, iw: img.width, ih: img.height };
+  }, IMAGE);
+  check(dims.w === Math.min(2000, dims.iw) && dims.h === Math.min(1600, dims.ih), `4× downsample: the window covers ${dims.w} × ${dims.h} slide pixels`);
   check(!errors.length, "no page errors: " + errors.join(" / "));
   console.log("screeningview: all ok");
 } finally {

@@ -1205,7 +1205,7 @@ export function ViewerPage() {
       <GammaFilter gamma={adjust.gamma} />
       <AnalysisLayers shown={shownResults} layerRef={resultLayerRef} />
       {analysisOpen && <AnalysisPanel imageId={id} shown={shownResults} setShown={setShownResults} onClose={() => setAnalysisOpen(false)} />}
-      {screening && image.data && <ScreeningPanel key={id} viewerRef={viewerRef} imageId={id} width={image.data.width} height={image.data.height} onClose={() => setScreening(false)} />}
+      {screening && image.data && <ScreeningPanel key={id} viewerRef={viewerRef} imageId={id} width={image.data.width} height={image.data.height} mpp={mpp} onClose={() => setScreening(false)} />}
       {finder && imageSetId != null && (
         <ImageFinder
           setId={imageSetId}

@@ -28,7 +28,25 @@ interface Props {
   imageId: number;
   width: number;
   height: number;
+  /** micrometres per pixel of the slide (0: unknown) */
+  mpp?: number;
   onClose(): void;
+}
+
+/** The steps of the screening: the window is looked at with 1, 2, 4 or 8 slide pixels to a screen pixel. */
+const DOWNSAMPLES = [1, 2, 4, 8];
+const dsKey = (imageId: number) => `exact.screening.ds.${imageId}`;
+function rememberedDownsample(imageId: number): number {
+  try {
+    const d = Number(localStorage.getItem(dsKey(imageId)));
+    return DOWNSAMPLES.includes(d) ? d : 1;
+  } catch {
+    return 1;
+  }
+}
+/** `0.46 µm/px`: two digits, three below 0.1 */
+function mppText(v: number): string {
+  return `${v.toFixed(v < 0.1 ? 3 : 2)} µm/px`;
 }
 
 function remembered(): { overlap: number } {
@@ -41,13 +59,14 @@ function remembered(): { overlap: number } {
 }
 
 /** Screening mode: step through the slide window by window with overlap, with a small map of what has been seen. */
-export function ScreeningPanel({ viewerRef, imageId, width, height, onClose }: Props) {
+export function ScreeningPanel({ viewerRef, imageId, width, height, mpp = 0, onClose }: Props) {
   const [mode, setMode] = useState<ScreeningMode | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [setup, setSetup] = useState(false);
   const [viewW, setViewW] = useState(1000);
   const [viewH, setViewH] = useState(800);
+  const [downsample, setDownsample] = useState(() => rememberedDownsample(imageId));
   const [overlap, setOverlap] = useState(() => Math.round(remembered().overlap * 100));
   const [plain, setPlain] = useState(false); // step without counting the window as screened (the I J K L keys of the old EXACT)
   const [version, setVersion] = useState(0);
@@ -206,16 +225,18 @@ export function ScreeningPanel({ viewerRef, imageId, width, height, onClose }: P
   }, [mode, step]);
 
   const windows = useMemo(() => {
-    const cols = viewW >= width ? 1 : Math.ceil((width - viewW) / Math.max(1, Math.round(viewW * (1 - overlap / 100)))) + 1;
-    const rows = viewH >= height ? 1 : Math.ceil((height - viewH) / Math.max(1, Math.round(viewH * (1 - overlap / 100)))) + 1;
+    const [vw, vh] = [viewW * downsample, viewH * downsample]; // the window in slide pixels
+    const cols = vw >= width ? 1 : Math.ceil((width - vw) / Math.max(1, Math.round(vw * (1 - overlap / 100)))) + 1;
+    const rows = vh >= height ? 1 : Math.ceil((height - vh) / Math.max(1, Math.round(vh * (1 - overlap / 100)))) + 1;
     return cols * rows;
-  }, [viewW, viewH, overlap, width, height]);
+  }, [viewW, viewH, downsample, overlap, width, height]);
 
   const start = async () => {
     setError(null);
-    const made = createMode(width, height, Math.min(viewW, width), Math.min(viewH, height), overlap / 100);
+    const made = createMode(width, height, Math.min(viewW * downsample, width), Math.min(viewH * downsample, height), overlap / 100);
     try {
       localStorage.setItem("exact.screening", JSON.stringify({ overlap: overlap / 100 }));
+      localStorage.setItem(dsKey(imageId), String(downsample));
     } catch {
       /* not remembered */
     }
@@ -327,11 +348,11 @@ export function ScreeningPanel({ viewerRef, imageId, width, height, onClose }: P
               <input type="checkbox" checked={plain} onChange={(e) => setPlain(e.target.checked)} /> Step without counting the window as screened (I J K L)
             </label>
             <p className="muted small">
-              W A S D step and count the window you leave as screened; I J K L step without counting. Click the map to jump. Window {mode.x_resolution} × {mode.y_resolution} px, overlap {Math.round(overlapOf(mode) * 100)} %.
+              W A S D step and count the window you leave as screened; I J K L step without counting. Click the map to jump. Window {mode.x_resolution} × {mode.y_resolution} px of the slide{(() => { const d = rememberedDownsample(imageId); return d > 1 && mode.x_resolution % d === 0 ? ` (seen at ${d}×${mpp > 0 ? `, ${mppText(mpp * d)}` : ""})` : ""; })()}, overlap {Math.round(overlapOf(mode) * 100)} %.
             </p>
             <div className="row">
               <button className="btn" onClick={() => show(mode.current_index)} data-testid="screening-goto">Back to the window</button>
-              <button className="btn ghost" onClick={() => { setViewW(mode.x_resolution); setViewH(mode.y_resolution); setOverlap(Math.round(overlapOf(mode) * 100) || overlap); setSetup(true); }}>Settings…</button>
+              <button className="btn ghost" onClick={() => { const d = [mode.x_resolution, mode.y_resolution].every((n) => n % rememberedDownsample(imageId) === 0) ? rememberedDownsample(imageId) : 1; setDownsample(d); setViewW(mode.x_resolution / d); setViewH(mode.y_resolution / d); setOverlap(Math.round(overlapOf(mode) * 100) || overlap); setSetup(true); }}>Settings…</button>
             </div>
           </>
         )}
@@ -345,7 +366,17 @@ export function ScreeningPanel({ viewerRef, imageId, width, height, onClose }: P
           >
             <p className="muted small">The slide is looked at in windows of this size; neighbouring windows overlap by the percentage below.</p>
             <div className="row">
-              <label>Window (px)</label>
+              <label htmlFor="screening-ds">Downsample</label>
+              <select id="screening-ds" value={downsample} onChange={(e) => setDownsample(Number(e.target.value))} data-testid="screening-ds">
+                {DOWNSAMPLES.map((d) => (
+                  <option key={d} value={d}>
+                    {d}×{mpp > 0 ? ` – ${mppText(mpp * d)}` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="row">
+              <label>Window (screen px)</label>
               <input type="number" min={MIN_WINDOW} value={viewW} onChange={(e) => setViewW(Math.max(MIN_WINDOW, Number(e.target.value) || MIN_WINDOW))} aria-label="Window width in pixels" data-testid="screening-w" />
               <span>×</span>
               <input type="number" min={MIN_WINDOW} value={viewH} onChange={(e) => setViewH(Math.max(MIN_WINDOW, Number(e.target.value) || MIN_WINDOW))} aria-label="Window height in pixels" data-testid="screening-h" />
@@ -357,6 +388,9 @@ export function ScreeningPanel({ viewerRef, imageId, width, height, onClose }: P
             </div>
             <p className={tooMany ? "error small" : "muted small"} data-testid="screening-count">
               {windows.toLocaleString("en-US")} windows{tooMany ? ` – too many (at most ${MAX_WINDOWS.toLocaleString("en-US")}): use a larger window or less overlap` : ""}
+            </p>
+            <p className="muted small" data-testid="screening-area">
+              A window covers {Math.min(viewW * downsample, width).toLocaleString("en-US")} × {Math.min(viewH * downsample, height).toLocaleString("en-US")} slide pixels{mpp > 0 ? ` (${Math.round(Math.min(viewW * downsample, width) * mpp).toLocaleString("en-US")} × ${Math.round(Math.min(viewH * downsample, height) * mpp).toLocaleString("en-US")} µm)` : ""}.
             </p>
             {mode && <p className="warn small">Starting again forgets what has been screened.</p>}
             <div className="row">
