@@ -703,4 +703,86 @@ mod tests {
         assert_eq!(u[6], 5 + (2 << 32));
         assert!(u.windows(2).all(|w| w[0] < w[1]));
     }
+
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/tiny.ndpi");
+
+    /// The whole level decoded straight from its JPEG (with the size put in), without the table of restart markers.
+    fn reference(lv: &Level) -> RgbImage {
+        let mut data = read_at(&lv.file, lv.strip.start, lv.strip.len as usize).unwrap();
+        let d = lv.strip.dims_at;
+        data[d..d + 2].copy_from_slice(&(lv.height as u16).to_be_bytes());
+        data[d + 2..d + 4].copy_from_slice(&(lv.width as u16).to_be_bytes());
+        decode(&data).unwrap()
+    }
+
+    #[test]
+    fn the_miniature_ndpi_is_read_with_its_properties_and_macro_picture() {
+        let n = Ndpi::open(FIXTURE).unwrap();
+        assert_eq!(n.level_dimensions(), vec![(512, 256), (256, 128)]);
+        assert_eq!(n.level_downsamples(), vec![1.0, 2.0]);
+        let p = n.properties();
+        assert_eq!(p["openslide.vendor"], "hamamatsu");
+        assert_eq!(p["openslide.objective-power"], "20");
+        assert!(
+            p["openslide.mpp-x"].starts_with("2.29"),
+            "{}",
+            p["openslide.mpp-x"]
+        );
+        assert_eq!(p["hamamatsu.Product"], "TINY");
+        assert_eq!(n.associated_images(), vec!["macro".to_string()]);
+        assert_eq!(n.associated_image("macro").unwrap().dimensions(), (96, 32));
+        // level 0 has restart intervals (tiles of 128 x 8), level 1 has none
+        assert_eq!(
+            n.levels[0].intervals.as_ref().map(|i| i.tile),
+            Some((128, 8))
+        );
+        assert!(n.levels[1].intervals.is_none());
+    }
+
+    #[test]
+    fn a_region_equals_the_same_part_of_the_whole_level() {
+        let n = Ndpi::open(FIXTURE).unwrap();
+        let whole = reference(&n.levels[0]);
+        // not aligned to the intervals, spanning several tiles in both directions
+        for (x, y, w, h) in [
+            (100u32, 37u32, 200u32, 90u32),
+            (0, 0, 512, 256),
+            (511, 255, 1, 1),
+            (127, 7, 2, 2),
+        ] {
+            let r = n.read_region(x as i64, y as i64, 0, w, h, 0).unwrap();
+            for py in 0..h {
+                for px in 0..w {
+                    let (a, b) = (r.get_pixel(px, py), whole.get_pixel(x + px, y + py));
+                    assert_eq!(
+                        [a[0], a[1], a[2], a[3]],
+                        [b[0], b[1], b[2], 255],
+                        "at {x}+{px},{y}+{py}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_level_without_restart_intervals_and_the_edges_of_the_slide() {
+        let n = Ndpi::open(FIXTURE).unwrap();
+        let whole = reference(&n.levels[1]);
+        // level 1: the location is in level-0 pixels (x2)
+        let r = n.read_region(40, 20, 1, 60, 30, 0).unwrap();
+        for (px, py, p) in r.enumerate_pixels() {
+            let b = whole.get_pixel(20 + px, 10 + py);
+            assert_eq!([p[0], p[1], p[2]], [b[0], b[1], b[2]]);
+        }
+        // partly outside: the part outside is transparent, the part inside is the slide
+        let r = n.read_region(-10, -5, 0, 30, 20, 0).unwrap();
+        assert_eq!(r.get_pixel(0, 0)[3], 0);
+        assert_eq!(r.get_pixel(15, 10)[3], 255);
+        assert_eq!(
+            n.read_region(5000, 5000, 0, 10, 10, 0)
+                .unwrap()
+                .get_pixel(3, 3)[3],
+            0
+        );
+    }
 }
