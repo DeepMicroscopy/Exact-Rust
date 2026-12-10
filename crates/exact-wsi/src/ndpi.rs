@@ -37,6 +37,7 @@ const TAG_X_OFFSET: u16 = 65422;
 const TAG_Y_OFFSET: u16 = 65423;
 const TAG_FOCAL: u16 = 65424;
 const TAG_MCU_STARTS: u16 = 65426;
+const TAG_REFERENCE: u16 = 65427;
 const TAG_PROPERTIES: u16 = 65449;
 
 fn type_size(t: u16) -> u64 {
@@ -144,20 +145,24 @@ impl Dir {
         )
     }
 
-    /// A RATIONAL resolution in pixels per `unit` (3 centimetre, 2 inch) that gives 0.01 to 100 microns per pixel.
-    fn resolution(&self, f: &File, t: u16) -> Option<f64> {
-        let micron = match self.inline(TAG_UNIT) {
-            Some(3) => 10_000.0,
-            Some(2) => 25_400.0,
-            _ => return None,
-        };
+    /// A RATIONAL resolution in pixels per unit (3 centimetre, 2 inch) that gives 0.01 to 100 microns per pixel.
+    fn resolution_raw(&self, f: &File, t: u16) -> Option<f64> {
+        let micron = self.microns_per_unit()?;
         let value = |b: &[u8]| -> Option<f64> {
             let n = u32::from_le_bytes(b.get(0..4)?.try_into().ok()?) as f64;
             let d = u32::from_le_bytes(b.get(4..8)?.try_into().ok()?) as f64;
             (d != 0.0 && n > 0.0).then_some(n / d)
         };
         let plausible = |b: &[u8]| value(b).is_some_and(|r| (0.01..=100.0).contains(&(micron / r)));
-        value(&self.value(f, t, &plausible)?).map(|r| micron / r)
+        value(&self.value(f, t, &plausible)?)
+    }
+
+    fn microns_per_unit(&self) -> Option<f64> {
+        match self.inline(TAG_UNIT) {
+            Some(3) => Some(10_000.0),
+            Some(2) => Some(25_400.0),
+            _ => None,
+        }
     }
 
     fn float(&self, t: u16) -> Option<f32> {
@@ -504,11 +509,47 @@ impl Ndpi {
             ("openslide.objective-power".to_string(), lens0.to_string()),
             ("hamamatsu.SourceLens".to_string(), lens0.to_string()),
         ]);
-        if let Some(m) = d0.resolution(&f, TAG_XRES) {
-            props.insert("openslide.mpp-x".into(), m.to_string());
+        if let Some(m) = d0.microns_per_unit() {
+            props.insert(
+                "tiff.ResolutionUnit".into(),
+                if m == 10_000.0 { "centimeter" } else { "inch" }.into(),
+            );
+            for (axis, tag) in [("x", TAG_XRES), ("y", TAG_YRES)] {
+                if let Some(r) = d0.resolution_raw(&f, tag) {
+                    props.insert(format!("openslide.mpp-{axis}"), (m / r).to_string());
+                    props.insert(
+                        format!("tiff.{}Resolution", axis.to_uppercase()),
+                        r.to_string(),
+                    );
+                }
+            }
         }
-        if let Some(m) = d0.resolution(&f, TAG_YRES) {
-            props.insert("openslide.mpp-y".into(), m.to_string());
+        if let Some(r) = d0.text(&f, TAG_REFERENCE).filter(|t| !t.is_empty()) {
+            props.insert("hamamatsu.Reference".into(), r);
+        }
+        props.insert("openslide.level-count".into(), levels.len().to_string());
+        for (i, (l, _)) in levels.iter().enumerate() {
+            let (tw, th) = l.intervals.as_ref().map_or((l.width, l.height), |iv| {
+                (iv.tile.0 as u64, iv.tile.1 as u64)
+            });
+            props.insert(format!("openslide.level[{i}].width"), l.width.to_string());
+            props.insert(format!("openslide.level[{i}].height"), l.height.to_string());
+            props.insert(
+                format!("openslide.level[{i}].downsample"),
+                downs[i].to_string(),
+            );
+            props.insert(format!("openslide.level[{i}].tile-width"), tw.to_string());
+            props.insert(format!("openslide.level[{i}].tile-height"), th.to_string());
+        }
+        if let Some(m) = &macro_img {
+            props.insert(
+                "openslide.associated.macro.width".into(),
+                m.width().to_string(),
+            );
+            props.insert(
+                "openslide.associated.macro.height".into(),
+                m.height().to_string(),
+            );
         }
         for (key, tag) in [
             ("Make", TAG_MAKE),

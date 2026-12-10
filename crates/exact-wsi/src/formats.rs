@@ -166,25 +166,16 @@ fn open_with(path: &str, light: bool) -> Result<Arc<dyn Slide>> {
             return Ok(Arc::new(g));
         }
     }
-    // Hamamatsu NDPI natively when the file is over 4 GB (32-bit offsets: libopenslide guesses the high bits and fails on files whose
-    // strips are longer than 4 GB), always with EXACT_NDPI_NATIVE=1, never first with 0; otherwise (and when the native reader does not
-    // know the file) libopenslide, and the native reader after it if libopenslide cannot read the file.
+    // Hamamatsu NDPI natively, by seeking (see ndpi.rs): the same pixels as libopenslide (compared on files of 0.4 to 3.6 GB: differences of at most
+    // 3 of 255 from the JPEG decoders' rounding), as fast or faster, no pool of handles, and the only reader for files over 4 GB (32-bit offsets: libopenslide
+    // guesses the high bits and fails on files whose strips are longer than 4 GB). EXACT_NDPI_NATIVE=0 tries libopenslide first; a file the native reader
+    // does not know goes to libopenslide in any case, and the native reader is tried after libopenslide if that cannot read the file.
     let mut ndpi_tried = false;
-    if ext == "ndpi" && tiff {
-        let big = f.metadata().is_ok_and(|m| m.len() >= 1 << 32);
-        let first = match std::env::var("EXACT_NDPI_NATIVE").as_deref() {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => big,
-        };
-        if first {
-            ndpi_tried = true;
-            match crate::ndpi::Ndpi::open(path) {
-                Ok(n) => return Ok(Arc::new(n)),
-                Err(e) => {
-                    tracing::info!("NDPI {path}: not read natively ({e}), using libopenslide")
-                }
-            }
+    if ext == "ndpi" && tiff && std::env::var("EXACT_NDPI_NATIVE").as_deref() != Ok("0") {
+        ndpi_tried = true;
+        match crate::ndpi::Ndpi::open(path) {
+            Ok(n) => return Ok(Arc::new(n)),
+            Err(e) => tracing::info!("NDPI {path}: not read natively ({e}), using libopenslide"),
         }
     }
     // vendor formats (SVS, NDPI, MRXS, Ventana, Leica, DICOM, generic pyramidal TIFF, ...)
