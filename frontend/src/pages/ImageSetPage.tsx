@@ -8,7 +8,7 @@ import { Dropdown } from "../components/Dropdown";
 import { NameConflictDialog } from "../components/NameConflictDialog";
 import { UploadTile } from "../components/UploadTile";
 import { AnnotationCounts } from "../components/AnnotationCounts";
-import { FilesPanel, TablesPanel, useSetFiles, useSetTables } from "../components/SetTabs";
+import { createTableFromCsv, FilesPanel, isCsv, TablesPanel, useSetFiles, useSetTables } from "../components/SetTabs";
 import { LinkSegmentationDialog, type LinkedFile } from "../components/LinkSegmentationDialog";
 import { ConvertSegmentationDialog, isNrrdName } from "../components/ConvertSegmentationDialog";
 import { SegmentationMenu, SegmentationTile, type SegmentationMenuModel } from "../components/SegmentationTile";
@@ -100,6 +100,37 @@ export function ImageSetPage() {
   const onSegmentation = useCallback((fileId: number) => setLinkQueue((q) => [...q, fileId]), []);
   const linkedFiles = useQuery({ queryKey: ["linked-set", id], queryFn: () => api<LinkedFile[]>(`/api/v2/image-sets/${id}/linked-volumes`) });
   const uploads = useUploads(id, uploaded, existingNames, onSegmentation);
+  // CSV/TSV files can be stored as a file or turned into a table on the spot (the choice is remembered)
+  const [csvMode, setCsvModeState] = useState<"table" | "file">(() => (localStorage.getItem("exact.csvUpload") === "file" ? "file" : "table"));
+  const setCsvMode = (m: "table" | "file") => {
+    setCsvModeState(m);
+    localStorage.setItem("exact.csvUpload", m);
+  };
+  const [csvNote, setCsvNote] = useState<string | null>(null);
+  const canTable = !!can?.annotate;
+  const addFiles = (list: FileList | File[]) => {
+    const files = [...list];
+    const csvs = csvMode === "table" && canTable ? files.filter((f) => isCsv(f.name)) : [];
+    const rest = files.filter((f) => !csvs.includes(f));
+    if (rest.length) uploads.add(rest);
+    if (csvs.length) {
+      void (async () => {
+        const made: string[] = [];
+        for (const f of csvs) {
+          try {
+            await createTableFromCsv(id, f.name, await f.text());
+            made.push(f.name);
+          } catch (e) {
+            setCsvNote(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        if (made.length) {
+          void qc.invalidateQueries({ queryKey: ["tables", id] });
+          setCsvNote(`${made.length === 1 ? `“${made[0]}” is` : `${made.length} CSV files are`} now ${made.length === 1 ? "a table" : "tables"} (Tables tab).`);
+        }
+      })();
+    }
+  };
   // a finished upload gives way to the real card as soon as the list has the image; a segmentation file has no card
   const shownUploads = uploads.items.filter((u) => u.segmentationId == null && !(u.state === "done" && u.imageId != null && (images.data ?? []).some((i) => i.id === u.imageId)));
   // ... and is dismissed for good then: it must not come back when the image is deleted later
@@ -227,13 +258,18 @@ export function ImageSetPage() {
         setDragging(false);
         if (canUpload && e.dataTransfer.files.length) {
           e.preventDefault();
-          uploads.add(e.dataTransfer.files);
+          addFiles(e.dataTransfer.files);
         }
       }}
     >
       <div className="crumbs">
         <Link to="/">Image sets</Link> / <span>{s?.name ?? "…"}</span>
       </div>
+      {csvNote && (
+        <p className="muted" role="status" data-testid="csv-note" onClick={() => setCsvNote(null)}>
+          {csvNote}
+        </p>
+      )}
       <div className="toolbar">
         <h2>{s?.name}</h2>
         {s?.image_lock && <span className="badge locked" title="Locked: no uploads, no deleting or moving of images">🔒 locked</span>}
@@ -243,12 +279,21 @@ export function ImageSetPage() {
         {canUpload && (
           <>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => {
-                if (e.target.files) uploads.add(e.target.files);
+                if (e.target.files) addFiles(e.target.files);
                 e.target.value = "";
               }} />
             <button className="btn primary" onClick={() => fileInput.current?.click()}>
               Upload images
             </button>
+            {canTable && (
+              <label className="csv-mode small muted" title="What happens to CSV/TSV files you upload or drop here">
+                CSV files:{" "}
+                <select value={csvMode} onChange={(e) => setCsvMode(e.target.value as "table" | "file")} data-testid="csv-mode">
+                  <option value="table">become a table</option>
+                  <option value="file">are kept as files</option>
+                </select>
+              </label>
+            )}
           </>
         )}
         {can?.read && (

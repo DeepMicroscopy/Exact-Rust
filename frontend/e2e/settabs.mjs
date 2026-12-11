@@ -2,6 +2,11 @@
 import { chromium } from "playwright-core";
 const base = process.argv[2] ?? "http://127.0.0.1:8002";
 const check = (ok, m) => { console.log(`${ok ? "ok  " : "FAIL"} - ${m}`); if (!ok) process.exitCode = 1; };
+const drop = (id) =>
+  page.evaluate(async (id) => {
+    const csrf = (await (await fetch("/api/v2/auth/me")).json()).csrf_token;
+    await fetch(`/api/v2/tables/${id}`, { method: "DELETE", headers: { "x-csrf-token": csrf } });
+  }, id);
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
 const page = await (await browser.newContext()).newPage();
 await page.goto(base);
@@ -31,9 +36,27 @@ const tid = page.url().split("/").pop();
 await page.goto(base + "/sets/1?tab=tables");
 await page.waitForSelector('[data-testid="table-open"]');
 check((await page.locator('[data-testid="table-open"]').count()) === before + 1 && (await page.locator('[data-testid="table-preview"]').count()) === before + 1, "it shows in the list with a preview");
-await page.evaluate((id) => fetch(`/api/v2/tables/${id}`, { method: "DELETE", headers: { "X-CSRFToken": document.cookie.match(/csrftoken=([^;]+)/)?.[1] ?? "" } }), tid);
+await drop(tid);
 await page.click('[data-testid="tab-files"]');
 await page.waitForSelector('[data-testid="files-panel"]');
 check((await page.locator('[data-testid="file-open"]').count()) === (await page.locator('[data-testid="file-preview"]').count()), "every file has a preview icon");
+const mk = page.locator('[data-testid="file-make-table"]');
+if ((await mk.count()) > 0) {
+  await mk.first().click();
+  await page.waitForSelector('[data-testid="te-table"]');
+  check(true, "a CSV file of the Files tab becomes a table");
+  const id = page.url().split("/").pop();
+  await drop(id);
+} else console.log("(no CSV file in the set: make-table not exercised)");
+// the upload selector: a dropped CSV becomes a table when the choice is "become a table"
+await page.goto(base + "/sets/1");
+await page.waitForSelector('[data-testid="csv-mode"]');
+await page.selectOption('[data-testid="csv-mode"]', "table");
+const before2 = (await (await page.request.get(base + "/api/v2/image-sets/1/tables")).json()).items.length;
+await page.setInputFiles('input[type="file"]', { name: "uploaded.csv", mimeType: "text/csv", buffer: Buffer.from("x,y\n1,2\n") });
+await page.waitForSelector('[data-testid="csv-note"]');
+const after = (await (await page.request.get(base + "/api/v2/image-sets/1/tables")).json()).items;
+check(after.length === before2 + 1, "an uploaded CSV becomes a table (selector: become a table)");
+for (const t of after.filter((t) => t.name === "uploaded")) await drop(t.id);
 console.log("tables:", await page.locator('[data-testid="table-open"]').count(), "files:", await page.locator('[data-testid="file-open"]').count());
 await browser.close();

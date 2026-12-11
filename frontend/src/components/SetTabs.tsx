@@ -23,6 +23,21 @@ export interface TableMeta {
   preview: string[][];
 }
 
+/** Makes a table of CSV text (delimiter guessed from the first line: , ; or tab), named `name`. */
+export async function createTableFromCsv(setId: number, name: string, raw: string): Promise<TableMeta> {
+  const text = raw.replace(/^\uFEFF/, "");
+  const first = text.split(/\r?\n/, 1)[0] ?? "";
+  const count = (c: string) => first.split(c).length - 1;
+  const delim = [",", ";", "\t"].reduce((a, b) => (count(b) > count(a) ? b : a));
+  const all = parseCSV(text, delim);
+  if (all.length === 0) throw new Error(`${name} is empty`);
+  const t = await api<TableMeta>(`/api/v2/image-sets/${setId}/tables`, { method: "POST", json: { name: name.replace(/\.[^.]+$/, "").slice(0, 255) || name, description: "" } });
+  await api(`/api/v2/tables/${t.id}/data`, { method: "PUT", json: { csv: serializeCSV(all[0], all.slice(1)), comment: "CSV import" } });
+  return t;
+}
+
+export const isCsv = (name: string) => /\.(csv|tsv)$/i.test(name);
+
 export function useSetTables(setId: number) {
   return useQuery({ queryKey: ["tables", setId], queryFn: () => api<{ items: TableMeta[]; can_write: boolean }>(`/api/v2/image-sets/${setId}/tables`), staleTime: 0 });
 }
@@ -81,14 +96,7 @@ export function TablesPanel({ setId }: { setId: number }) {
     for (const f of csvs) {
       setBusy(f.name);
       try {
-        const text = (await f.text()).replace(/^\uFEFF/, "");
-        const first = text.split(/\r?\n/, 1)[0] ?? "";
-        const count = (c: string) => first.split(c).length - 1;
-        const delim = [",", ";", "\t"].reduce((a, b) => (count(b) > count(a) ? b : a));
-        const all = parseCSV(text, delim);
-        if (all.length === 0) throw new Error(`${f.name} is empty`);
-        const t = await api<TableMeta>(`/api/v2/image-sets/${setId}/tables`, { method: "POST", json: { name: f.name.replace(/\.[^.]+$/, "").slice(0, 255) || f.name, description: "" } });
-        await api(`/api/v2/tables/${t.id}/data`, { method: "PUT", json: { csv: serializeCSV(all[0], all.slice(1)), comment: "CSV import" } });
+        const t = await createTableFromCsv(setId, f.name, await f.text());
         last = t;
       } catch (e) {
         setError(`${f.name}: ${msg(e)}`);
@@ -246,6 +254,19 @@ export function FilesPanel({ setId, onChanged }: { setId: number; onChanged(): v
   const qc = useQueryClient();
   const files = useSetFiles(setId);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const canMakeTable = !!useSetTables(setId).data?.can_write;
+  const makeTable = async (f: AuxFile) => {
+    try {
+      const res = await fetch(`/api/v2/auxiliary-files/${f.id}/download`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(`the file could not be read (${res.status})`);
+      const t = await createTableFromCsv(setId, f.name, await res.text());
+      void qc.invalidateQueries({ queryKey: ["tables", setId] });
+      navigate(`/tables/${t.id}`);
+    } catch (e) {
+      setError(msg(e));
+    }
+  };
   const remove = (f: AuxFile) => {
     if (!window.confirm(`Delete ${f.name}?`)) return;
     api(`/api/v2/auxiliary-files/${f.id}`, { method: "DELETE" }).then(
@@ -276,6 +297,11 @@ export function FilesPanel({ setId, onChanged }: { setId: number; onChanged(): v
                 {f.creator ? ` · ${f.creator}` : ""}
               </div>
             </a>
+            {canMakeTable && /\.(csv|tsv)$/i.test(f.name) && f.filesize < 20 * 1048576 && (
+              <button className="btn small tile-make-table" onClick={() => void makeTable(f)} data-testid="file-make-table" title="Open this file as a table of the image set (the file stays)">
+                Make table
+              </button>
+            )}
             {files.data.can_delete && (
               <button className="tile-delete btn ghost small" onClick={() => remove(f)} aria-label={`Delete ${f.name}`} title="Delete the file">
                 ✕

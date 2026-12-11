@@ -1085,3 +1085,4 @@ thead .te-row-num { z-index: 3; }
 .file-preview.data .page b { color: #c89bff; }
 .dropzone { min-height: 240px; border: 2px dashed transparent; border-radius: var(--radius); transition: border-color 0.12s, background 0.12s; }
 .dropzone.over { border-color: var(--purple); background: rgba(120, 80, 220, 0.1); }
+.tile-make-table { margin: 0 8px 8px; width: calc(100% - 16px); }
