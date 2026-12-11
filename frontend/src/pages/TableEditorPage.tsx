@@ -774,11 +774,38 @@ function RefPicker({ onClose, onPick }: { onClose(): void; onPick(path: string):
   const [open, setOpen] = useState<number | null>(null);
   const images = useQuery({ queryKey: ["ref-images", open], enabled: open != null, queryFn: () => listAll<{ id: number; name: string }>("/api/v2/images", { image_set: open ?? 0, fields: "id,name" }, 500) });
   const shown = (sets.data ?? []).filter((s) => s.name.toLowerCase().includes(q.trim().toLowerCase()));
+  // images are found by name in all the sets (after a short pause in typing)
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(q.trim()), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const found = useQuery({
+    queryKey: ["ref-image-search", term],
+    enabled: term.length >= 2,
+    queryFn: async () => (await api<{ items: { id: number; name: string; image_set: number }[] }>(`/api/v2/images?name__icontains=${encodeURIComponent(term)}&fields=id,name,image_set&limit=40`)).items,
+  });
+  const setName = (id: number) => sets.data?.find((s) => s.id === id)?.name ?? `set ${id}`;
   return (
     <Modal title="Insert a reference" onClose={onClose}>
       <div className="col" data-testid="te-ref-picker">
-        <input className="search" placeholder="Find an image set…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find an image set" />
+        <input className="search" placeholder="Find an image set or an image…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find an image set or an image" data-testid="te-ref-search" />
         <div className="te-ref-list">
+          {term.length >= 2 && (
+            <div data-testid="te-ref-found">
+              {found.isLoading && <span className="muted small">Searching images…</span>}
+              {found.data?.map((i) => (
+                <div key={i.id} className="row">
+                  <button className="btn ghost small grow" style={{ textAlign: "left" }} onClick={() => onPick(refPath("image", i.id))} title={i.name} data-testid="te-ref-image">
+                    {i.name}
+                  </button>
+                  <span className="muted small">{setName(i.image_set)}</span>
+                </div>
+              ))}
+              {found.data?.length === 0 && shown.length === 0 && <p className="muted small">Nothing found.</p>}
+              {found.data && found.data.length >= 40 && <p className="muted small">Only the first 40 images are shown; type more of the name.</p>}
+            </div>
+          )}
           {sets.isLoading && <p className="muted">Loading…</p>}
           {shown.map((s) => (
             <div key={s.id}>

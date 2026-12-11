@@ -101,6 +101,16 @@ try {
   await page.waitForSelector('[data-testid="te-ref-picker"]');
   await page.locator('[data-testid="te-ref-picker"] button', { hasText: "This image set" }).first().click();
   await page.waitForSelector(".te-ref-chip");
+  // find an image by name (any part of it) in the picker
+  const imgName = (await (await page.request.get(base + "/api/v2/images?limit=1&fields=id,name")).json()).items?.[0]?.name;
+  if (imgName) {
+    await cell(3, 0).click({ button: "right" });
+    await page.getByRole("menuitem", { name: /Insert a reference/ }).click();
+    await page.fill('[data-testid="te-ref-search"]', imgName.slice(0, 4));
+    await page.waitForSelector('[data-testid="te-ref-image"]');
+    await page.locator('[data-testid="te-ref-image"]').first().click();
+    check((await page.locator(".te-ref-chip").count()) >= 2, "an image found by name in the picker becomes a reference");
+  }
   check(/Set:/.test(await page.locator(".te-ref-chip").first().innerText()), "a reference cell shows as a chip with the name behind it");
   // import
   const file = join(tmpdir(), "e2e-table.csv");
