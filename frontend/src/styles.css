@@ -1018,3 +1018,5 @@ img.thumb.slide-thumb { object-fit: contain; background: #fff; }
 .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 .study-popup, .study-summary, .study-closed, .study-error { background: rgba(18, 16, 28, 0.94); backdrop-filter: blur(6px); }
 .study-popup { box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); }
+.impersonation-banner { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; background: #b45309; color: #fff; border-radius: 0 0 10px 10px; font-size: 0.85rem; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
+.impersonation-banner .btn { background: rgba(0, 0, 0, 0.25); border-color: rgba(255, 255, 255, 0.4); color: #fff; padding: 3px 10px; }

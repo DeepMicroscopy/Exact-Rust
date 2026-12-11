@@ -475,7 +475,7 @@ function EditUserDialog({ userId, onSaved, onClose }: { userId: number; onSaved(
 
 function UsersTab({ me }: { me: AdminMe }) {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { user, impersonate, impersonator } = useAuth();
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<{ title: string; intro: string; value: string } | null>(null);
@@ -587,6 +587,16 @@ function UsersTab({ me }: { me: AdminMe }) {
                   {me.is_site_admin && (
                     <button className="btn ghost small" onClick={() => setTokensOf({ id: u.id, username: u.username })} data-testid="user-tokens" title="Personal access tokens of this account: see and revoke">
                       Tokens
+                    </button>
+                  )}
+                  {me.is_site_admin && !self && !impersonator && (me.is_superuser || !u.is_superuser) && u.is_active && (
+                    <button
+                      className="btn ghost small"
+                      onClick={() => window.confirm(`Look at EXACT as ${u.username}? You act with that account's rights until you go back; the switch is logged.`) && impersonate(u.id).catch((e) => setError(msg(e)))}
+                      data-testid="user-impersonate"
+                      title="See EXACT as this user does (a banner brings you back)"
+                    >
+                      Impersonate
                     </button>
                   )}
                   {me.is_superuser && !self && !u.is_superuser && (

@@ -35,7 +35,7 @@ The Users tab (for administrators) lists everybody. **New user…** creates an a
 
 Edit a user's name and e-mail, give them a **reset link** or a **random password** (shown once), deactivate, make read only or delete them.
 **Tokens** (site administrators) lists the personal access tokens of an account (name, what it may do, the teams and products it is restricted to, last use, expiry) and revokes them, for example when somebody leaves or a token has leaked; the secrets are never shown. Tokens cannot be made for somebody else.
-The server can also let a superuser impersonate a user (`/api/v2/admin/users/{id}/impersonate`); there is no button for it yet.
+The server can also let a superuser impersonate a user (`/api/v2/admin/users/{id}/impersonate`). In Administration → Users a site admin has an **Impersonate** button per user (superuser accounts only for superusers); a banner at the top shows who you are viewing as and brings you back. The switch is logged.
 
 **Read only** accounts (reviewers, guests, a test account) see everything their teams give them and can change nothing: the server refuses every create, change
 and delete, whichever way the account signs in (the web interface, exact-sync, a token, an impersonation). In the interface they have no annotation tools, no

@@ -173,6 +173,10 @@ async fn me(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Val
         v["csrf_token"] = json!(csrf);
         v["csrf_header"] = json!(CSRF_HEADER);
         v["impersonating_real_user_id"] = json!(impersonator);
+        if let Some(real) = impersonator {
+            v["impersonating_real_username"] =
+                json!(users::user_by_id(&s.pool, *real).await?.map(|u| u.username));
+        }
     }
     Ok(Json(v))
 }

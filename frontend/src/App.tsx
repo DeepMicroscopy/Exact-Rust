@@ -16,7 +16,7 @@ import { GlobalShortcuts } from "./components/GlobalShortcuts";
 import { WelcomeGate } from "./components/WelcomeDialog";
 
 export function App() {
-  const { user, loading } = useAuth();
+  const { user, loading, impersonator, stopImpersonating } = useAuth();
   if (loading) return <div className="splash">Loading…</div>;
   if (!user) {
     return (
@@ -28,6 +28,14 @@ export function App() {
   }
   return (
     <>
+    {impersonator && (
+      <div className="impersonation-banner" role="status" data-testid="impersonation-banner">
+        Viewing as <b>{user.username}</b> — you are {impersonator.username || "the administrator"}
+        <button className="btn small" onClick={() => void stopImpersonating()} data-testid="stop-impersonating">
+          Back to my account
+        </button>
+      </div>
+    )}
     <WelcomeGate />
     <GlobalShortcuts />
     <Routes>
