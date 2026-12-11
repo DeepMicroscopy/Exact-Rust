@@ -381,7 +381,7 @@ export function TableEditorPage() {
   return (
     <div className="te-shell" data-testid="table-editor">
       <div className="crumbs">
-        <Link to="/">Image sets</Link> / <Link to={`/sets/${detail.data.image_set}`}>{detail.data.image_set_name ?? "…"}</Link> / <Link to={`/sets/${detail.data.image_set}/tables`}>Tables</Link> / <span>{detail.data.name}</span>
+        <Link to="/">Image sets</Link> / <Link to={`/sets/${detail.data.image_set}`}>{detail.data.image_set_name ?? "…"}</Link> / <Link to={`/sets/${detail.data.image_set}?tab=tables`}>Tables</Link> / <span>{detail.data.name}</span>
       </div>
       <div className="te-toolbar">
         <h2>{detail.data.name}</h2>

@@ -70,6 +70,28 @@ fn compress(text: &str) -> Vec<u8> {
     e.finish().expect("memory")
 }
 
+/// The first `max` bytes of the text of a (possibly cut off) zlib stream: enough for a preview without reading a big table.
+fn head_text(blob: &[u8], max: usize) -> String {
+    let mut buf = vec![0u8; max];
+    let mut got = 0;
+    let mut d = ZlibDecoder::new(blob);
+    while got < max {
+        match d.read(&mut buf[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    buf.truncate(got);
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    if got == max {
+        // the last line may be cut off
+        if let Some(i) = text.rfind('\n') {
+            text.truncate(i + 1);
+        }
+    }
+    text
+}
+
 fn decompress(blob: &[u8]) -> ApiResult<String> {
     let mut out = String::new();
     ZlibDecoder::new(blob)
@@ -378,9 +400,42 @@ async fn list(
     .fetch_all(&s.pool)
     .await
     .map_err(db_err)?;
-    Ok(Json(
-        json!({"items": rows.iter().map(meta).collect::<Vec<_>>(), "can_write": pm.annotate}),
-    ))
+    // a few cells of every table for the preview icons (the start of the newest text only)
+    let heads = sqlx::query(
+        "SELECT dataset_id, substring(data FROM 1 FOR 32768) FROM tables_tableversion WHERE is_current AND data IS NOT NULL
+         AND dataset_id IN (SELECT id FROM tables_tabledataset WHERE image_set_id = $1)",
+    )
+    .bind(set)
+    .fetch_all(&s.pool)
+    .await
+    .map_err(db_err)?;
+    let mut previews: std::collections::HashMap<i64, Value> = std::collections::HashMap::new();
+    for h in heads {
+        let blob: Option<Vec<u8>> = h.get(1);
+        let grid: Vec<Vec<String>> = parse_csv(&head_text(&blob.unwrap_or_default(), 8192))
+            .into_iter()
+            .take(6)
+            .map(|r| {
+                r.into_iter()
+                    .take(5)
+                    .map(|c| c.chars().take(24).collect())
+                    .collect()
+            })
+            .collect();
+        previews.insert(h.get(0), json!(grid));
+    }
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut m = meta(r);
+            m["preview"] = previews
+                .get(&r.get::<i64, _>(0))
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            m
+        })
+        .collect();
+    Ok(Json(json!({"items": items, "can_write": pm.annotate})))
 }
 
 async fn create(

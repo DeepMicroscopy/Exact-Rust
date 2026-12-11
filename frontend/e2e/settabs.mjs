@@ -1,0 +1,22 @@
+// Tables and Files are tabs of the image set page, each item with a preview icon.
+import { chromium } from "playwright-core";
+const base = process.argv[2] ?? "http://127.0.0.1:8002";
+const check = (ok, m) => { console.log(`${ok ? "ok  " : "FAIL"} - ${m}`); if (!ok) process.exitCode = 1; };
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
+const page = await (await browser.newContext()).newPage();
+await page.goto(base);
+await page.waitForSelector("form.login");
+await page.fill('input[autocomplete="username"]', "rt_teamadmin");
+await page.fill('input[type="password"]', "rust-test-pw");
+await page.click("button.primary");
+await page.waitForSelector(".topbar");
+await page.goto(base + "/sets/1");
+await page.click('[data-testid="tab-tables"]');
+await page.waitForSelector('[data-testid="tables-panel"]');
+check(page.url().includes("tab=tables"), "the Tables tab is in the URL");
+check((await page.locator('[data-testid="table-open"]').count()) === (await page.locator('[data-testid="table-preview"]').count()), "every table has a preview icon");
+await page.click('[data-testid="tab-files"]');
+await page.waitForSelector('[data-testid="files-panel"]');
+check((await page.locator('[data-testid="file-open"]').count()) === (await page.locator('[data-testid="file-preview"]').count()), "every file has a preview icon");
+console.log("tables:", await page.locator('[data-testid="table-open"]').count(), "files:", await page.locator('[data-testid="file-open"]').count());
+await browser.close();

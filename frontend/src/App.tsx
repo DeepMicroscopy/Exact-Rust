@@ -12,7 +12,6 @@ import { MprPage } from "./pages/MprPage";
 import { ViewerPage } from "./pages/ViewerPage";
 import { StudiesPage } from "./pages/StudiesPage";
 import { StudyPage } from "./pages/StudyPage";
-import { TablesPage } from "./pages/TablesPage";
 import { TableEditorPage } from "./pages/TableEditorPage";
 import { GlobalShortcuts } from "./components/GlobalShortcuts";
 import { WelcomeGate } from "./components/WelcomeDialog";
@@ -44,7 +43,7 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<Index />} />
         <Route path="sets/:setId" element={<ImageSetPage />} />
-        <Route path="sets/:setId/tables" element={<TablesPage />} />
+        <Route path="sets/:setId/tables" element={<TablesRedirect />} />
         <Route path="tables/:tableId" element={<TableEditorPage />} />
         <Route path="images/imageset/:setId" element={<OldSetLink />} />
         <Route path="admin" element={<AdminPage />} />
@@ -65,6 +64,11 @@ export function App() {
 }
 
 /** Links of the old EXACT (`/images/imageset/<id>/`) open the image set. */
+function TablesRedirect() {
+  const { setId } = useParams();
+  return <Navigate to={`/sets/${setId}?tab=tables`} replace />;
+}
+
 function OldSetLink() {
   const { setId } = useParams();
   return <Navigate to={`/sets/${setId}`} replace />;

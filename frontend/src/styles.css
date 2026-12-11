@@ -1064,3 +1064,22 @@ thead .te-row-num { z-index: 3; }
 .te-ref-list .row { display: flex; align-items: center; gap: 8px; }
 .te-ref-images { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0 8px 32px; }
 .te-shell { padding: 12px 16px; }
+
+/* preview icons of the tables and files tabs */
+.tile .tile-delete { position: absolute; top: 10px; right: 10px; z-index: 2; opacity: 0; transition: opacity 0.12s; background: rgba(15, 15, 20, 0.7); }
+.tile:hover .tile-delete, .tile .tile-delete:focus-visible { opacity: 1; }
+.preview-icon { height: 110px; border-radius: 8px; margin-bottom: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border); }
+.table-preview { align-items: flex-start; justify-content: flex-start; background: rgba(255, 255, 255, 0.06); }
+.table-preview table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 9px; line-height: 1.5; }
+.table-preview td { border: 1px solid rgba(255, 255, 255, 0.12); padding: 0 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 0; }
+.table-preview tr.head td { background: rgba(120, 80, 220, 0.4); font-weight: 600; }
+.preview-empty { font-size: 2.4rem; opacity: 0.4; }
+.file-preview.image img { width: 100%; height: 100%; object-fit: cover; }
+.file-preview .page { width: 70px; height: 90px; border-radius: 4px 14px 4px 4px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.25); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.file-preview .page b { font-size: 0.85rem; letter-spacing: 0.04em; }
+.file-preview .page i { font-size: 0.65rem; opacity: 0.7; font-style: normal; }
+.file-preview.pdf .page b { color: #ff7a7a; }
+.file-preview.sheet .page b { color: #6fd08c; }
+.file-preview.text .page b { color: #7ab0ff; }
+.file-preview.archive .page b { color: #ffc46b; }
+.file-preview.data .page b { color: #c89bff; }

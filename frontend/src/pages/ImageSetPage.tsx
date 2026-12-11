@@ -8,7 +8,7 @@ import { Dropdown } from "../components/Dropdown";
 import { NameConflictDialog } from "../components/NameConflictDialog";
 import { UploadTile } from "../components/UploadTile";
 import { AnnotationCounts } from "../components/AnnotationCounts";
-import { AuxFilesDialog } from "../components/AuxFilesDialog";
+import { FilesPanel, TablesPanel, useSetFiles, useSetTables } from "../components/SetTabs";
 import { LinkSegmentationDialog, type LinkedFile } from "../components/LinkSegmentationDialog";
 import { ConvertSegmentationDialog, isNrrdName } from "../components/ConvertSegmentationDialog";
 import { SegmentationMenu, SegmentationTile, type SegmentationMenuModel } from "../components/SegmentationTile";
@@ -21,7 +21,7 @@ import { Thumb } from "../components/Thumb";
 import { useUploads } from "../hooks/useUploads";
 
 type Sort = "name" | "newest" | "size";
-type Dialog = "export" | "files" | "settings" | "delete-set" | "move" | "delete-images" | "register" | null;
+type Dialog = "export" | "settings" | "delete-set" | "move" | "delete-images" | "register" | null;
 
 /** One image of the overview: select it, open it, or get its menu (right click, long press). */
 function ImageTile({ image: i, selected, onToggle, onMenu, onNrrd }: { image: SetImage; selected: boolean; onToggle(): void; onMenu(x: number, y: number): void; /** the file is an NRRD segmentation: a click asks to convert it instead of opening a viewer that cannot show it */ onNrrd(): void }) {
@@ -52,7 +52,11 @@ export function ImageSetPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<"images" | "registration">("images");
+  const [tabParams, setTabParams] = useSearchParams();
+  type Tab = "images" | "registration" | "tables" | "files";
+  const asked = tabParams.get("tab");
+  const tab: Tab = asked === "registration" || asked === "tables" || asked === "files" ? asked : "images";
+  const setTab = (t: Tab) => setTabParams(t === "images" ? {} : { tab: t }, { replace: true });
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("name");
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -74,6 +78,8 @@ export function ImageSetPage() {
     queryFn: () => listAll<SetImage>("/api/v2/images", { image_set: id, fields: "id,name,width,height,mpp,frames,image_set,time,crop_source" }),
   });
   const can = settings.data?.permissions;
+  const tableCount = useSetTables(id).data?.items.length;
+  const fileCount = useSetFiles(id).data?.files.length ?? settings.data?.auxiliary_file_count;
   const locked = settings.data?.image_lock ?? false;
 
   const refresh = useCallback(() => {
@@ -245,16 +251,6 @@ export function ImageSetPage() {
             </button>
           </>
         )}
-        {!!s?.auxiliary_file_count && can?.read && (
-          <button className="btn" onClick={() => setDialog("files")}>
-            Files ({s.auxiliary_file_count})
-          </button>
-        )}
-        {can?.read && (
-          <Link className="btn" to={`/sets/${id}/tables`} data-testid="set-tables">
-            Tables
-          </Link>
-        )}
         {can?.read && (
           <button className="btn" onClick={() => setDialog("export")}>
             Export
@@ -318,6 +314,16 @@ export function ImageSetPage() {
         <button role="tab" aria-selected={tab === "registration"} className={tab === "registration" ? "active" : ""} onClick={() => setTab("registration")}>
           Registration
         </button>
+        {can?.read && (
+          <button role="tab" aria-selected={tab === "tables"} className={tab === "tables" ? "active" : ""} onClick={() => setTab("tables")} data-testid="tab-tables">
+            Tables{tableCount ? ` (${tableCount})` : ""}
+          </button>
+        )}
+        {can?.read && (
+          <button role="tab" aria-selected={tab === "files"} className={tab === "files" ? "active" : ""} onClick={() => setTab("files")} data-testid="tab-files">
+            Files{fileCount ? ` (${fileCount})` : ""}
+          </button>
+        )}
       </div>
 
       {tab === "images" && (
@@ -399,6 +405,8 @@ export function ImageSetPage() {
         <AnnotationCounts setId={id} />
         </div>
       )}
+      {tab === "tables" && can?.read && <TablesPanel setId={id} />}
+      {tab === "files" && can?.read && <FilesPanel setId={id} onChanged={refresh} />}
       {tab === "registration" && (
         <RegistrationPanel
           images={images.data ?? []}
@@ -414,7 +422,6 @@ export function ImageSetPage() {
       {uploads.conflict && <NameConflictDialog key={uploads.conflict.file.name + uploads.conflict.suggestion} conflict={uploads.conflict} onResolve={uploads.resolve} />}
       {dragging && <div className="drop-hint">Drop the files to upload them</div>}
       {dialog === "settings" && s && <SetSettingsDialog settings={s} onClose={() => setDialog(null)} onSaved={refresh} />}
-      {dialog === "files" && <AuxFilesDialog setId={id} onChanged={refresh} onClose={() => setDialog(null)} />}
       {segMenu && (
         <SegmentationMenu
           model={segMenu}

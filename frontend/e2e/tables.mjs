@@ -26,7 +26,7 @@ try {
   await page.click("button.primary");
   await page.waitForSelector(".topbar");
   await page.goto(base + "/sets/1");
-  await page.click('[data-testid="set-tables"]');
+  await page.click('[data-testid="tab-tables"]');
   await page.click('[data-testid="table-new"]');
   await page.fill('[data-testid="table-name"]', "E2E scores");
   await page.click('[data-testid="table-create"]');
