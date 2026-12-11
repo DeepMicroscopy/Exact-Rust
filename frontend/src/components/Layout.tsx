@@ -24,6 +24,7 @@ export function Layout() {
     return () => window.removeEventListener("pointerdown", away, true);
   }, [menu]);
   const admin = useAdminMe();
+  const studies = useQuery({ queryKey: ["study-runs"], queryFn: () => api<{ id: number }[]>("/api/v2/study-runs"), staleTime: 60_000 });
   const jobs = useQuery({ queryKey: ["jobs-active"], queryFn: () => api<{ items: Job[] }>("/api/v2/jobs?status=queued&limit=50"), staleTime: 10_000, refetchInterval: 20_000 });
   const running = useQuery({ queryKey: ["jobs-running"], queryFn: () => api<{ items: Job[] }>("/api/v2/jobs?status=running&limit=50"), staleTime: 10_000, refetchInterval: 20_000 });
   const active = (jobs.data?.items.length ?? 0) + (running.data?.items.length ?? 0);
@@ -36,6 +37,11 @@ export function Layout() {
         </Link>
         <span className="spacer" />
         {admin.data?.is_site_admin && <SystemHealth />}
+        {(studies.data?.length ?? 0) > 0 && (
+          <Link to="/studies" className="btn ghost nowrap" data-testid="studies-link">
+            Studies ({studies.data?.length})
+          </Link>
+        )}
         <Link to="/jobs" className="btn ghost nowrap">
           Jobs{active > 0 ? ` (${active})` : ""}
         </Link>

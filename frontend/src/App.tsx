@@ -10,6 +10,8 @@ import { AdminPage } from "./pages/AdminPage";
 import { InvitePage } from "./pages/InvitePage";
 import { MprPage } from "./pages/MprPage";
 import { ViewerPage } from "./pages/ViewerPage";
+import { StudiesPage } from "./pages/StudiesPage";
+import { StudyPage } from "./pages/StudyPage";
 import { GlobalShortcuts } from "./components/GlobalShortcuts";
 import { WelcomeGate } from "./components/WelcomeDialog";
 
@@ -34,12 +36,14 @@ export function App() {
         <Route path="sets/:setId" element={<ImageSetPage />} />
         <Route path="admin" element={<AdminPage />} />
         <Route path="jobs" element={<JobsPage />} />
+        <Route path="studies" element={<StudiesPage />} />
         <Route path="preferences" element={<PreferencesPage />} />
         <Route path="invite/:token" element={<InvitePage />} />
       </Route>
       {/* the viewer is full-bleed and has its own chrome */}
       <Route path="images/:imageId" element={<ViewerPage />} />
       <Route path="images/:imageId/planes" element={<MprPage />} />
+      <Route path="studies/:studyId" element={<StudyPage />} />
       <Route path="annotations/:imageId" element={<OldViewerLink />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

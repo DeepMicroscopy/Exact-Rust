@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { SearchInput } from "../components/SearchInput";
+import { StudiesTab } from "../components/StudiesAdmin";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, listAll } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -63,7 +64,7 @@ export function useAdminMe() {
 /** Administration: the teams one administers (members, invitations) and, for site admins, all users. */
 export function AdminPage() {
   const me = useAdminMe();
-  const [tab, setTab] = useState<"teams" | "users" | "products" | "plugins" | "log">("teams");
+  const [tab, setTab] = useState<"teams" | "users" | "products" | "plugins" | "log" | "studies">("teams");
   if (me.isLoading) return <p className="muted">Loading…</p>;
   const site = !!me.data?.is_site_admin;
   const mine = me.data?.admin_team_ids ?? [];
@@ -78,6 +79,9 @@ export function AdminPage() {
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "teams"} className={tab === "teams" ? "active" : ""} onClick={() => setTab("teams")}>
           Teams
+        </button>
+        <button role="tab" aria-selected={tab === "studies"} className={tab === "studies" ? "active" : ""} onClick={() => setTab("studies")} data-testid="tab-studies">
+          Studies
         </button>
         {products && (
           <button role="tab" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => setTab("products")}>
@@ -100,7 +104,7 @@ export function AdminPage() {
           </button>
         )}
       </div>
-      {tab === "teams" ? <TeamsTab me={me.data} /> : tab === "products" ? <ProductsTab perms={perms} /> : tab === "plugins" ? <PluginsTab /> : tab === "log" ? <LogTab /> : <UsersTab me={me.data} />}
+      {tab === "teams" ? <TeamsTab me={me.data} /> : tab === "studies" ? <StudiesTab me={me.data} /> : tab === "products" ? <ProductsTab perms={perms} /> : tab === "plugins" ? <PluginsTab /> : tab === "log" ? <LogTab /> : <UsersTab me={me.data} />}
     </section>
   );
 }
