@@ -21,7 +21,7 @@ await page.waitForSelector('[data-testid="tables-panel"]');
 check(page.url().includes("tab=tables"), "the Tables tab is in the URL");
 check((await page.locator('[data-testid="table-open"]').count()) === (await page.locator('[data-testid="table-preview"]').count()), "every table has a preview icon");
 // drop a CSV file on the tables tab
-const before = await page.locator('[data-testid="table-open"]').count();
+const before = (await (await page.request.get(base + "/api/v2/image-sets/1/tables")).json()).items.length;
 await page.evaluate(() => {
   const dt = new DataTransfer();
   dt.items.add(new File(["a;b\n1;2\n3;4\n"], "dropped.csv", { type: "text/csv" }));
