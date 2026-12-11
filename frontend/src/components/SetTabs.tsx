@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
 import { Modal } from "./Modal";
+import { parseCSV, serializeCSV } from "../viewer-core/csv";
 
 const msg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 
@@ -70,6 +71,33 @@ export function TablesPanel({ setId }: { setId: number }) {
       setError(msg(e));
     }
   };
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  /** Dropped CSV/TSV files become a table each, named after the file. */
+  const importFiles = async (files: File[]) => {
+    const csvs = files.filter((f) => /\.(csv|tsv|txt)$/i.test(f.name));
+    if (csvs.length === 0) return setError("Drop CSV files (.csv, .tsv or .txt) here to make tables of them.");
+    let last: TableMeta | null = null;
+    for (const f of csvs) {
+      setBusy(f.name);
+      try {
+        const text = (await f.text()).replace(/^\uFEFF/, "");
+        const first = text.split(/\r?\n/, 1)[0] ?? "";
+        const count = (c: string) => first.split(c).length - 1;
+        const delim = [",", ";", "\t"].reduce((a, b) => (count(b) > count(a) ? b : a));
+        const all = parseCSV(text, delim);
+        if (all.length === 0) throw new Error(`${f.name} is empty`);
+        const t = await api<TableMeta>(`/api/v2/image-sets/${setId}/tables`, { method: "POST", json: { name: f.name.replace(/\.[^.]+$/, "").slice(0, 255) || f.name, description: "" } });
+        await api(`/api/v2/tables/${t.id}/data`, { method: "PUT", json: { csv: serializeCSV(all[0], all.slice(1)), comment: "CSV import" } });
+        last = t;
+      } catch (e) {
+        setError(`${f.name}: ${msg(e)}`);
+      }
+    }
+    setBusy(null);
+    void qc.invalidateQueries({ queryKey: ["tables", setId] });
+    if (last && csvs.length === 1) navigate(`/tables/${last.id}`);
+  };
   const remove = async (t: TableMeta) => {
     if (!window.confirm(`Delete the table “${t.name}” with all its versions?`)) return;
     try {
@@ -80,9 +108,26 @@ export function TablesPanel({ setId }: { setId: number }) {
     }
   };
   return (
-    <div data-testid="tables-panel">
+    <div
+      data-testid="tables-panel"
+      className={over ? "dropzone over" : "dropzone"}
+      onDragOver={(e) => {
+        if (!canWrite || !e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        if (!canWrite || e.dataTransfer.files.length === 0) return;
+        e.preventDefault();
+        setOver(false);
+        void importFiles([...e.dataTransfer.files]);
+      }}
+    >
       <div className="toolbar">
-        <span className="muted">Data that belongs to the images: scores, clinical values, sample lists.</span>
+        <span className="muted">Data that belongs to the images: scores, clinical values, sample lists.{canWrite && " Drop CSV files here to import them as tables."}</span>
         <span className="spacer" />
         {canWrite && (
           <button className="btn primary" onClick={() => setCreating(true)} data-testid="table-new">
@@ -91,6 +136,7 @@ export function TablesPanel({ setId }: { setId: number }) {
         )}
       </div>
       {error && <p className="error" role="alert" onClick={() => setError(null)}>{error}</p>}
+      {busy && <p className="muted" data-testid="table-importing">Importing {busy}…</p>}
       {list.data?.items.length === 0 && <p className="muted">This image set has no tables yet.</p>}
       <div className="grid" data-testid="table-list">
         {list.data?.items.map((t) => (
