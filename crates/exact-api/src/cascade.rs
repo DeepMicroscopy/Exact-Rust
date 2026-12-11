@@ -22,6 +22,8 @@ const SET_NULL: &[(&str, &str)] = &[
     ("processing_pluginresult", "job_id"),
     ("processing_pluginjob", "creator_id"),
     ("images_screeningmode", "user_id"),
+    ("tables_tabledataset", "creator_id"),
+    ("tables_tableversion", "created_by_id"),
     ("annotations_verification", "user_id"),
     ("annotations_logimageaction", "user_id"),
     ("annotations_annotationtype", "product_id"),

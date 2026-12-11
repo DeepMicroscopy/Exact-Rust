@@ -32,6 +32,7 @@ pub mod seg_jobs;
 pub mod segmentation;
 pub mod statistics;
 pub mod studies;
+pub mod tables;
 pub mod volmask;
 pub mod welcome;
 
@@ -71,6 +72,7 @@ pub fn routes() -> Router<AppState> {
         .merge(rename_image::v2_routes())
         .merge(screening::v2_routes())
         .merge(studies::routes())
+        .merge(tables::routes())
         .merge(crop::v2_routes())
         .merge(related::routes())
         .merge(linked::routes())

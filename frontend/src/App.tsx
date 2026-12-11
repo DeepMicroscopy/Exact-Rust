@@ -12,6 +12,8 @@ import { MprPage } from "./pages/MprPage";
 import { ViewerPage } from "./pages/ViewerPage";
 import { StudiesPage } from "./pages/StudiesPage";
 import { StudyPage } from "./pages/StudyPage";
+import { TablesPage } from "./pages/TablesPage";
+import { TableEditorPage } from "./pages/TableEditorPage";
 import { GlobalShortcuts } from "./components/GlobalShortcuts";
 import { WelcomeGate } from "./components/WelcomeDialog";
 
@@ -42,6 +44,9 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<Index />} />
         <Route path="sets/:setId" element={<ImageSetPage />} />
+        <Route path="sets/:setId/tables" element={<TablesPage />} />
+        <Route path="tables/:tableId" element={<TableEditorPage />} />
+        <Route path="images/imageset/:setId" element={<OldSetLink />} />
         <Route path="admin" element={<AdminPage />} />
         <Route path="jobs" element={<JobsPage />} />
         <Route path="studies" element={<StudiesPage />} />
@@ -57,6 +62,12 @@ export function App() {
     </Routes>
     </>
   );
+}
+
+/** Links of the old EXACT (`/images/imageset/<id>/`) open the image set. */
+function OldSetLink() {
+  const { setId } = useParams();
+  return <Navigate to={`/sets/${setId}`} replace />;
 }
 
 /** Links of the old EXACT (`/annotations/<image>/?frame=..&xmin=..&ymin=..&xmax=..&ymax=..`) open the viewer on the same view. */

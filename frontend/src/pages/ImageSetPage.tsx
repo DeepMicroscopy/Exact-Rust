@@ -251,6 +251,11 @@ export function ImageSetPage() {
           </button>
         )}
         {can?.read && (
+          <Link className="btn" to={`/sets/${id}/tables`} data-testid="set-tables">
+            Tables
+          </Link>
+        )}
+        {can?.read && (
           <button className="btn" onClick={() => setDialog("export")}>
             Export
           </button>
