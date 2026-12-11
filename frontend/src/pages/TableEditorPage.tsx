@@ -689,6 +689,10 @@ export function TableEditorPage() {
       )}
       {modal === "ref" && refTarget && (
         <RefPicker
+          initial={(() => {
+            const v = (grid?.rows[refTarget.r]?.[refTarget.c] ?? "").trim();
+            return v && !exactRef(v) ? v : "";
+          })()}
           onClose={() => setModal(null)}
           onPick={(path) => {
             setCell(refTarget.r, refTarget.c, path);
@@ -768,14 +772,14 @@ function ImportDialog({ hasData, onClose, onImport }: { hasData: boolean; onClos
 }
 
 /** Pick an image set or an image to put a reference to it into a cell. */
-function RefPicker({ onClose, onPick }: { onClose(): void; onPick(path: string): void }) {
+function RefPicker({ initial, onClose, onPick }: { initial: string; onClose(): void; onPick(path: string): void }) {
   const sets = useQuery({ queryKey: ["ref-sets"], queryFn: () => listAll<{ id: number; name: string }>("/api/v2/image-sets", { fields: "id,name" }) });
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initial);
   const [open, setOpen] = useState<number | null>(null);
   const images = useQuery({ queryKey: ["ref-images", open], enabled: open != null, queryFn: () => listAll<{ id: number; name: string }>("/api/v2/images", { image_set: open ?? 0, fields: "id,name" }, 500) });
   const shown = (sets.data ?? []).filter((s) => s.name.toLowerCase().includes(q.trim().toLowerCase()));
   // images are found by name in all the sets (after a short pause in typing)
-  const [term, setTerm] = useState("");
+  const [term, setTerm] = useState(initial.trim());
   useEffect(() => {
     const t = setTimeout(() => setTerm(q.trim()), 250);
     return () => clearTimeout(t);
@@ -785,6 +789,10 @@ function RefPicker({ onClose, onPick }: { onClose(): void; onPick(path: string):
     enabled: term.length >= 2,
     queryFn: async () => (await api<{ items: { id: number; name: string; image_set: number }[] }>(`/api/v2/images?name__icontains=${encodeURIComponent(term)}&fields=id,name,image_set&limit=40`)).items,
   });
+  // an image whose name is exactly the cell's text (with or without the file extension) comes first and is marked
+  const bare = (n: string) => n.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, "");
+  const exact = (n: string) => !!initial && (n.toLowerCase() === initial.toLowerCase() || bare(n) === bare(initial));
+  const hits = [...(found.data ?? [])].sort((a, b) => Number(exact(b.name)) - Number(exact(a.name)));
   const setName = (id: number) => sets.data?.find((s) => s.id === id)?.name ?? `set ${id}`;
   return (
     <Modal title="Insert a reference" onClose={onClose}>
@@ -794,9 +802,10 @@ function RefPicker({ onClose, onPick }: { onClose(): void; onPick(path: string):
           {term.length >= 2 && (
             <div data-testid="te-ref-found">
               {found.isLoading && <span className="muted small">Searching images…</span>}
-              {found.data?.map((i) => (
+              {hits.map((i) => (
                 <div key={i.id} className="row">
                   <button className="btn ghost small grow" style={{ textAlign: "left" }} onClick={() => onPick(refPath("image", i.id))} title={i.name} data-testid="te-ref-image">
+                    {exact(i.name) ? "✓ " : ""}
                     {i.name}
                   </button>
                   <span className="muted small">{setName(i.image_set)}</span>

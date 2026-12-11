@@ -104,9 +104,15 @@ try {
   // find an image by name (any part of it) in the picker
   const imgName = (await (await page.request.get(base + "/api/v2/images?limit=1&fields=id,name")).json()).items?.[0]?.name;
   if (imgName) {
+    // a cell that already holds an image's name: the picker opens on it and proposes that image first
+    await cell(3, 0).click();
+    await page.keyboard.type(imgName);
+    await page.keyboard.press("Enter");
     await cell(3, 0).click({ button: "right" });
     await page.getByRole("menuitem", { name: /Insert a reference/ }).click();
-    await page.fill('[data-testid="te-ref-search"]', imgName.slice(0, 4));
+    check((await page.inputValue('[data-testid="te-ref-search"]')) === imgName, "the picker starts with the cell's text");
+    await page.waitForSelector('[data-testid="te-ref-image"]');
+    check(/^✓/.test((await page.locator('[data-testid="te-ref-image"]').first().innerText()).trim()), "the image with exactly that name is proposed first");
     await page.waitForSelector('[data-testid="te-ref-image"]');
     await page.locator('[data-testid="te-ref-image"]').first().click();
     check((await page.locator(".te-ref-chip").count()) >= 2, "an image found by name in the picker becomes a reference");
