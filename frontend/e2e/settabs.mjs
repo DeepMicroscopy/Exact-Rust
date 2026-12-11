@@ -35,6 +35,7 @@ check((await page.locator('[data-testid="te-table"] thead th').allTextContents()
 const tid = page.url().split("/").pop();
 await page.goto(base + "/sets/1?tab=tables");
 await page.waitForSelector('[data-testid="table-open"]');
+await page.waitForFunction((n) => document.querySelectorAll('[data-testid="table-open"]').length === n, before + 1, { timeout: 5000 }).catch(() => {});
 check((await page.locator('[data-testid="table-open"]').count()) === before + 1 && (await page.locator('[data-testid="table-preview"]').count()) === before + 1, "it shows in the list with a preview");
 await drop(tid);
 await page.click('[data-testid="tab-files"]');
