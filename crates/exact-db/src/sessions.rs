@@ -38,9 +38,41 @@ pub async fn schema_ready(pool: &PgPool) -> Result<bool> {
     .map_err(internal)
 }
 
+/// Applies the migrations (each one additive and repeatable). A migration that creates tables with foreign keys needs short locks on
+/// busy tables (images, annotations, users); while the old server or a worker is running, that can deadlock or wait. So each one runs
+/// with a lock timeout and is tried again when PostgreSQL reports a deadlock (40P01), a lock timeout (55P03) or a serialization failure:
+/// the migration is a single transaction, so a failed attempt leaves nothing behind.
 pub async fn migrate(pool: &PgPool) -> Result<()> {
-    for m in MIGRATIONS {
-        sqlx::raw_sql(m).execute(pool).await.map_err(internal)?;
+    const ATTEMPTS: u32 = 8;
+    for (n, m) in MIGRATIONS.iter().enumerate() {
+        let mut attempt = 1;
+        loop {
+            let mut conn = pool.acquire().await.map_err(internal)?;
+            sqlx::query("SET lock_timeout = '10s'")
+                .execute(&mut *conn)
+                .await
+                .map_err(internal)?;
+            let r = sqlx::raw_sql(m).execute(&mut *conn).await;
+            let _ = sqlx::query("RESET lock_timeout").execute(&mut *conn).await;
+            match r {
+                Ok(_) => break,
+                Err(sqlx::Error::Database(e))
+                    if attempt < ATTEMPTS
+                        && matches!(e.code().as_deref(), Some("40P01" | "55P03" | "40001")) =>
+                {
+                    eprintln!(
+                        "migration {:04}: {} (attempt {attempt}/{ATTEMPTS}), trying again",
+                        n + 1,
+                        e.message()
+                    );
+                    drop(conn);
+                    tokio::time::sleep(std::time::Duration::from_millis(500 * u64::from(attempt)))
+                        .await;
+                    attempt += 1;
+                }
+                Err(e) => return Err(internal(e)),
+            }
+        }
     }
     Ok(())
 }
