@@ -1086,3 +1086,6 @@ thead .te-row-num { z-index: 3; }
 .dropzone { min-height: 240px; border: 2px dashed transparent; border-radius: var(--radius); transition: border-color 0.12s, background 0.12s; }
 .dropzone.over { border-color: var(--purple); background: rgba(120, 80, 220, 0.1); }
 .tile-make-table { margin: 0 8px 8px; width: calc(100% - 16px); }
+.te-table-wrap { scroll-padding-top: 70px; scroll-padding-left: 44px; }
+/* the editor fills the window below the top bar; the grid scrolls inside it, so the header row and the row numbers stay in view */
+.te-shell { height: calc(100dvh - var(--topbar-h, 58px)); box-sizing: border-box; overflow: hidden; }

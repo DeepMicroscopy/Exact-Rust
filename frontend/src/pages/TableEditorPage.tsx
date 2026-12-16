@@ -82,6 +82,13 @@ export function TableEditorPage() {
   const [filters, setFilters] = useState<Record<number, string>>({});
   const [page, setPage] = useState(0);
   const [sel, setSel] = useState<{ a: Cell; f: Cell } | null>(null);
+  // the focused cell stays in view when it is moved with the keys (the sticky header and row numbers are kept clear by scroll-padding)
+  const focusR = sel?.f.r;
+  const focusC = sel?.f.c;
+  useEffect(() => {
+    if (focusR == null || focusC == null) return;
+    wrap.current?.querySelector(`td[data-r="${focusR}"][data-c="${focusC}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [focusR, focusC]);
   const dragging = useRef(false);
   const cancelled = useRef(false); // Escape: the blur that follows must not keep the text
   const [editing, setEditing] = useState<(Cell & { draft: string }) | null>(null);
