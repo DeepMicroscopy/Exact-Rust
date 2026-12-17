@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, listAll } from "../api/client";
@@ -94,12 +94,21 @@ export function TableEditorPage() {
   const [editing, setEditing] = useState<(Cell & { draft: string }) | null>(null);
   const [editHeader, setEditHeader] = useState<{ c: number; draft: string } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: { label: string; run(): void; disabled?: boolean }[] } | null>(null);
+  useLayoutEffect(() => {
+    const el = menuBox.current;
+    if (!menu || !el) return;
+    const r = el.getBoundingClientRect();
+    el.style.left = `${Math.max(4, Math.min(menu.x, window.innerWidth - r.width - 4))}px`;
+    el.style.top = `${Math.max(4, Math.min(menu.y, window.innerHeight - r.height - 4))}px`;
+  }, [menu]);
   const [panel, setPanel] = useState<"history" | "display" | null>(null);
   const [modal, setModal] = useState<"save" | "import" | "ref" | null>(null);
   const [refTarget, setRefTarget] = useState<Cell | null>(null);
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  // the context menu opens at the pointer, but is moved up/left when it would run out of the window
+  const menuBox = useRef<HTMLDivElement>(null);
 
   const canWrite = !!detail.data?.can_write && preview == null;
   const notify = (text: string, error = false) => {
@@ -657,7 +666,7 @@ export function TableEditorPage() {
         )}
       </div>
       {menu && (
-        <div className="te-menu glass" style={{ left: menu.x, top: menu.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="te-menu glass" ref={menuBox} style={{ left: menu.x, top: menu.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
           {menu.items.map((it) => (
             <button key={it.label} role="menuitem" disabled={it.disabled} onClick={() => { setMenu(null); it.run(); }}>
               {it.label}

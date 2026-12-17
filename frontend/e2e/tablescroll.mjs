@@ -47,6 +47,14 @@ for (let i = 0; i < 90; i++) await page.keyboard.press("ArrowUp");
 g = await geo();
 check(g.scrollLeft === 0 && g.scrollTop === 0, "moving back scrolls back");
 check(g.sel && g.sel.t >= g.w.t + 28 && g.sel.l >= g.w.l + 40, "the first cell is not hidden behind the header or the row numbers");
+// a context menu at the bottom edge opens upwards, fully inside the window
+await cell(0, 0).click();
+for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
+const box = await page.locator("td.sel").boundingBox();
+await page.mouse.click(box.x + 20, Math.min(box.y + 10, 695), { button: "right" });
+const mb = await page.locator(".te-menu").boundingBox();
+check(mb && mb.y >= 0 && mb.y + mb.height <= 700 && mb.x + mb.width <= 1100, "the context menu stays inside the window");
+await page.keyboard.press("Escape");
 await page.screenshot({ path: process.env.SHOT ?? "/tmp/tablescroll.png" });
 await page.evaluate(async (id) => {
   const csrf = (await (await fetch("/api/v2/auth/me")).json()).csrf_token;
