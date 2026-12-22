@@ -40,17 +40,29 @@ struct Q {
     max: Option<usize>,
 }
 
-/// Cells along each axis: the longest side gets `max`, the others in proportion to their length in mm (never more than the voxels).
+/// The most cells of a render grid (one byte each; the server adds up four bytes per cell while it reads the volume).
+pub(crate) const MAX_CELLS: usize = 64 << 20;
+
+/// Cells along each axis: the longest side gets `max` (up to 1024, which is the full resolution of most volumes), the others in
+/// proportion to their length in mm (never more than the voxels). A grid of more than `MAX_CELLS` cells is made coarser as a whole.
 pub(crate) fn render_dims(g: &Geometry, max: usize) -> (usize, usize, usize) {
-    let max = max.clamp(32, 512);
     let longest = g.ext.iter().cloned().fold(0.0, f64::max).max(1e-9);
-    let side =
-        |len: f64, n: usize| ((len / longest * max as f64).round() as usize).clamp(1, n.max(1));
-    (
-        side(g.ext[0], g.w),
-        side(g.ext[1], g.h),
-        side(g.ext[2], g.n),
-    )
+    let dims_for = |max: f64| {
+        let side = |len: f64, n: usize| ((len / longest * max).round() as usize).clamp(1, n.max(1));
+        (
+            side(g.ext[0], g.w),
+            side(g.ext[1], g.h),
+            side(g.ext[2], g.n),
+        )
+    };
+    let mut m = max.clamp(32, 1024) as f64;
+    loop {
+        let d = dims_for(m);
+        if d.0 * d.1 * d.2 <= MAX_CELLS || m <= 32.0 {
+            return d;
+        }
+        m = (m * 0.93).max(32.0);
+    }
 }
 
 pub(crate) fn answer(g: &Geometry, dims: (usize, usize, usize), body: Vec<u8>) -> Response {
@@ -73,7 +85,7 @@ fn volumes() -> &'static moka::sync::Cache<(i64, usize), Rendered> {
     static C: OnceLock<moka::sync::Cache<(i64, usize), Rendered>> = OnceLock::new();
     C.get_or_init(|| {
         moka::sync::Cache::builder()
-            .max_capacity(8)
+            .max_capacity(4)
             .time_to_idle(std::time::Duration::from_secs(900))
             .build()
     })
@@ -92,7 +104,7 @@ async fn volume_h(
     if !set_perms(&s, &p, img.set_id).await?.read {
         return Err(ApiError::not_found("No Image matches the given query."));
     }
-    let max = q.max.unwrap_or(256).clamp(32, 512);
+    let max = q.max.unwrap_or(256).clamp(32, 1024);
     if let Some((g, d, v)) = volumes().get(&(image, max)) {
         return Ok(answer(&g, d, v.as_ref().clone()));
     }
@@ -187,7 +199,22 @@ mod tests {
     fn the_cells_follow_the_lengths_in_mm() {
         assert_eq!(render_dims(&geom(), 100), (100, 25, 50));
         // never more cells than voxels
-        assert_eq!(render_dims(&geom(), 512), (400, 100, 200));
+        assert_eq!(render_dims(&geom(), 1024), (400, 100, 200));
+        // a volume of more than MAX_CELLS cells is made coarser as a whole, in proportion
+        let big = Geometry {
+            w: 2000,
+            h: 2000,
+            n: 2000,
+            nx: 2000,
+            ny: 2000,
+            nz: 2000,
+            ext: [100.0; 3],
+            cor: (2000, 2000),
+            sag: (2000, 2000),
+            ..geom()
+        };
+        let (a, b, c) = render_dims(&big, 1024);
+        assert!(a * b * c <= MAX_CELLS && a == b && b == c && a > 300);
     }
 
     #[test]

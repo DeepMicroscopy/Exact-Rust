@@ -54,6 +54,7 @@ const SIZES = [
   { n: 192, label: "Medium (192)" },
   { n: 256, label: "Fine (256)" },
   { n: 384, label: "Very fine (384)" },
+  { n: 1024, label: "Full (every voxel)" },
 ];
 
 /**

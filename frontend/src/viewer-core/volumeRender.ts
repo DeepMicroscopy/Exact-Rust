@@ -368,7 +368,9 @@ export class VolumeRenderer {
     gl.uniform3f(this.u("camFwd"), ...fwd);
     gl.uniform1f(this.u("aspect"), w / h);
     gl.uniform1f(this.u("tanHalfFov"), Math.tan((35 * Math.PI) / 180));
-    gl.uniform1i(this.u("steps"), this.coarse ? 120 : 420);
+    // about 1.5 samples per cell along the longest side, so that a full-resolution volume is not skipped over
+    const finest = Math.max(this.dims[0], this.dims[1], this.dims[2]);
+    gl.uniform1i(this.u("steps"), this.coarse ? 120 : Math.min(1024, Math.max(420, Math.round(finest * 1.5))));
     gl.uniform2f(this.u("win"), p.low, Math.max(p.high, p.low + 0.01));
     gl.uniform1f(this.u("density"), p.density);
     gl.uniform1i(this.u("mip"), p.mip ? 1 : 0);
