@@ -813,11 +813,82 @@ async fn commit(
     Ok(Json(body).into_response())
 }
 
+/// An operation with the option "only in empty areas": what it adds is limited to voxels that no other mask of the image has.
+#[derive(Deserialize)]
+struct OpRequest {
+    #[serde(flatten)]
+    op: Op,
+    #[serde(default)]
+    only_empty: bool,
+}
+
+/// The voxels the masks of all other annotations of the image have in the tiles `keys`, per tile (read from the database, which is
+/// what every change of a mask writes to).
+async fn occupied_by_others(
+    s: &AppState,
+    annotation: i64,
+    image: i64,
+    keys: &[Key],
+) -> ApiResult<HashMap<Key, Vec<u8>>> {
+    let mut out: HashMap<Key, Vec<u8>> = HashMap::new();
+    if keys.is_empty() {
+        return Ok(out);
+    }
+    let rows = sqlx::query(
+        "SELECT t.tile_x, t.tile_y, t.frame, t.data FROM annotations_segmentationtile t \
+         JOIN annotations_annotation a ON a.id = t.annotation_id \
+         WHERE a.image_id = $1 AND NOT a.deleted AND a.id <> $2 AND t.level = 0 \
+           AND (t.tile_x, t.tile_y, t.frame) IN (SELECT * FROM UNNEST($3::int[], $4::int[], $5::int[]))",
+    )
+    .bind(image)
+    .bind(annotation)
+    .bind(keys.iter().map(|k| k.0).collect::<Vec<i32>>())
+    .bind(keys.iter().map(|k| k.1).collect::<Vec<i32>>())
+    .bind(keys.iter().map(|k| k.2).collect::<Vec<i32>>())
+    .fetch_all(&s.pool)
+    .await
+    .map_err(db_err)?;
+    let pngs: Vec<(Key, Vec<u8>)> = rows
+        .iter()
+        .map(|r| {
+            (
+                (r.get::<i32, _>(0), r.get::<i32, _>(1), r.get::<i32, _>(2)),
+                r.get::<Vec<u8>, _>(3),
+            )
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let mut out: HashMap<Key, Vec<u8>> = HashMap::new();
+        for (k, png) in pngs {
+            let Some((w, h, m)) = decode_mask(&png, false) else {
+                continue;
+            };
+            if w as usize != T || h as usize != T {
+                continue;
+            }
+            let t = out.entry(k).or_insert_with(|| vec![0u8; T * T]);
+            for i in 0..T * T {
+                if m[i] != 0 {
+                    t[i] = 1;
+                }
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| exact_core::Error::Internal(e.to_string()))
+    .map(|m| {
+        out.extend(m);
+        out
+    })
+    .map_err(Into::into)
+}
+
 async fn ops_h(
     State(s): State<AppState>,
     headers: HeaderMap,
     Path(annotation): Path<i64>,
-    Json(op): Json<Op>,
+    Json(OpRequest { op, only_empty }): Json<OpRequest>,
 ) -> ApiResult<Response> {
     let p = require_user(authenticate(&s, &headers, &Method::POST).await?)?;
     let t = annotation_for(&s, &p, annotation, true).await?;
@@ -837,12 +908,23 @@ async fn ops_h(
         }
     }
     let mut guard = open.clone().lock_owned().await;
-    let (guard, j, note) = tokio::task::spawn_blocking(move || {
+    let (mut guard, j, mut note) = tokio::task::spawn_blocking(move || {
         let r = run(&mut guard, &op);
         r.map(|(j, n)| (guard, j, n))
     })
     .await
     .map_err(|e| exact_core::Error::Internal(e.to_string()))??;
+    if only_empty && !j.is_empty() {
+        // "only in empty areas": what the operation added inside another mask goes again
+        let occupied = occupied_by_others(&s, annotation, t.image, &j.keys()).await?;
+        let skipped = volmask::keep_out(&mut guard.vol, &j, &occupied);
+        if skipped > 0 {
+            note = Some(format!(
+                "{skipped} voxel{} not painted: already part of another annotation.",
+                if skipped == 1 { " was" } else { "s were" }
+            ));
+        }
+    }
     commit(&s, annotation, guard, j, note, t.image, &mates).await
 }
 

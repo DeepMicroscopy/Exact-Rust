@@ -19,14 +19,18 @@ export interface MaskState {
   changed_others?: number[];
 }
 
-export type Op =
+export type Op = (
   | { op: "stroke"; plane: number; frame: number; points: [number, number][]; radius_mm: number; ball: boolean; mode: "add" | "remove" }
   | { op: "lasso"; plane: number; frame: number; points: [number, number][]; mode: "add" | "remove" }
   | { op: "wand"; plane: number; frame: number; point: [number, number]; tolerance: number; volume: boolean; max_radius_mm?: number; mode: "add" | "remove" }
   | { op: "interpolate" }
   | { op: "copy"; from: number; to: number; through: number; add: boolean }
   | { op: "grow" | "shrink"; steps: number }
-  | { op: "fill_holes" | "keep_largest" | "clear" };
+  | { op: "fill_holes" | "keep_largest" | "clear" }
+) & {
+  /** what the operation adds stays out of voxels of other annotations of the image */
+  only_empty?: boolean;
+};
 
 export interface Message {
   kind: "error" | "note";

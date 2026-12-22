@@ -145,7 +145,7 @@ export function MprPage() {
   const [segTypeId, setSegTypeId] = useState<number | null>(null);
   // the volume has masks (segmentation annotations) that can be exported
   const hasMasks = (annotations.data ?? []).some((a) => !a.deleted && a.id > 0 && segTypes.some((t) => t.id === a.annotation_type));
-  const [tool, setTool] = useState<SegTool>(DEFAULT_TOOL);
+  const [tool, setTool] = useState<SegTool>(() => ({ ...DEFAULT_TOOL, onlyEmpty: localStorage.getItem("exact.seg3d.onlyEmpty") === "1" }));
   const [segError, setSegError] = useState<string | null>(null);
   const segType = segTypes.find((t) => t.id === segTypeId) ?? null;
   const segAnnotation = segTypeId == null ? null : (annotations.data ?? []).find((a) => a.annotation_type === segTypeId && !a.deleted && a.id > 0) ?? null;
@@ -211,10 +211,20 @@ export function MprPage() {
   useEffect(() => setSegTypeId(null), [id]);
   const ext: Extent | null = seg3d.state?.extent_mm ?? null;
   const editable = !readOnly && !!segAnnotation && !!ext;
-  const doOp = seg3d.op;
+  // strokes, lassos, the wand and the other operations all stay out of other annotations when "Paint on: Empty areas" is chosen
+  const doOp = (o: Op) => seg3d.op(tool.onlyEmpty ? { ...o, only_empty: true } : o);
   const segLive = useRef({ tool, doOp, undo: seg3d.undo, redo: seg3d.redo, ext });
   segLive.current = { tool, doOp, undo: seg3d.undo, redo: seg3d.redo, ext };
-  const patchTool = useCallback((p: Partial<SegTool>) => setTool((t) => ({ ...t, ...p })), []);
+  const patchTool = useCallback((p: Partial<SegTool>) => {
+    if (p.onlyEmpty !== undefined) {
+      try {
+        localStorage.setItem("exact.seg3d.onlyEmpty", p.onlyEmpty ? "1" : "0");
+      } catch {
+        /* private window */
+      }
+    }
+    setTool((t) => ({ ...t, ...p }));
+  }, []);
   const segPane: SegPane | null =
     segAnnotation && segType
       ? {
@@ -524,7 +534,7 @@ export function MprPage() {
           readOnly={readOnly}
           z={voxel.z}
           slices={shape.nz}
-          onOp={(o) => void seg3d.op(o)}
+          onOp={(o) => void doOp(o)}
           onUndo={() => void seg3d.undo()}
           onRedo={() => void seg3d.redo()}
           onClose={() => setSegTypeId(null)}

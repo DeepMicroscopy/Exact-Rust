@@ -350,6 +350,11 @@ impl Journal {
     pub fn into_before(self) -> HashMap<Key, Option<Tile>> {
         self.before
     }
+
+    /// The tile `key` as it was before the operation (None: there was none, or the operation did not touch it).
+    pub fn before_of(&self, key: Key) -> Option<&Tile> {
+        self.before.get(&key).and_then(|t| t.as_ref())
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ operations
@@ -1003,6 +1008,38 @@ pub fn import(
 }
 
 /// After an operation: tiles that became empty are dropped. Returns the keys that were touched and the tile each holds now.
+/// Takes back what an operation added where `occupied` has voxels (a tile of the masks of other annotations): in every touched tile
+/// the bits that are new and occupied go again. Returns how many voxels that was. What the operation removed stays removed.
+pub fn keep_out(m: &mut MaskVol, j: &Journal, occupied: &HashMap<Key, Vec<u8>>) -> u64 {
+    let mut skipped = 0u64;
+    for key in j.keys() {
+        let Some(occ) = occupied.get(&key) else {
+            continue;
+        };
+        let before = j.before_of(key);
+        let Some(cur) = m.tiles.get(&key).cloned() else {
+            continue;
+        };
+        let mut next = cur.clone();
+        let mut here = 0u64;
+        for i in 0..T * T {
+            if cur[i] != 0 && occ[i] != 0 && before.is_none_or(|b| b[i] == 0) {
+                next[i] = 0;
+                here += 1;
+            }
+        }
+        skipped += here;
+        if here > 0 {
+            if next.iter().all(|v| *v == 0) {
+                m.tiles.remove(&key);
+            } else {
+                m.tiles.insert(key, next);
+            }
+        }
+    }
+    skipped
+}
+
 pub fn settle(m: &mut MaskVol, j: &Journal) -> Vec<(Key, Option<Tile>)> {
     let mut out = Vec::new();
     for key in j.keys() {
@@ -1078,6 +1115,37 @@ mod tests {
             }
         }
         settle(m, &j);
+    }
+
+    #[test]
+    fn keep_out_takes_back_only_what_was_added_in_occupied_voxels() {
+        let g = geom();
+        let mut m = MaskVol::default();
+        let mut j = Journal::default();
+        // one slice, rows 0..2 of columns 0..8 painted in one step
+        lasso(
+            &mut m,
+            &mut j,
+            &g,
+            0,
+            3,
+            &[(0.0, 0.0), (8.0, 0.0), (8.0, 2.0), (0.0, 2.0)],
+            Mode::Add,
+        );
+        let painted = cnt(&mut m);
+        assert!(painted > 0);
+        // columns 0..4 of the first row are held by another mask
+        let mut occ = vec![0u8; T * T];
+        for c in 0..4 {
+            occ[c] = 1;
+        }
+        let key = j.keys()[0];
+        let skipped = keep_out(&mut m, &j, &HashMap::from([(key, occ)]));
+        assert!(skipped > 0 && skipped <= 4);
+        assert_eq!(cnt(&mut m), painted - skipped);
+        for c in 0..4 {
+            assert!(!m.get(c, 0, 3));
+        }
     }
 
     #[test]

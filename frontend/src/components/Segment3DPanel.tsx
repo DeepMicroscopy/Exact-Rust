@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FloatingPanel } from "./FloatingPanel";
-import { copyTargets, formatVolume, sizeRange, type SizeUnit } from "../viewer-core/mpr3d";
+import { copyTargets, formatVolume, resized, sizeRange, type SizeUnit } from "../viewer-core/mpr3d";
 import type { MaskState, Message, Op } from "../hooks/useSegment3D";
 
 export type SegToolName = "brush" | "lasso" | "wand";
@@ -23,9 +23,11 @@ export interface SegTool {
   /** wand: stay within this radius (mm) of the click; 0 = no limit */
   maxRadiusMm: number;
   opacity: number;
+  /** what the tools add stays out of voxels that belong to another annotation of the image ("Paint on: Empty areas") */
+  onlyEmpty: boolean;
 }
 
-export const DEFAULT_TOOL: SegTool = { tool: "brush", erase: false, ball: false, size: 12, unit: "px", wand3d: false, tolerance: 12, maxRadiusMm: 0, opacity: 0.55 };
+export const DEFAULT_TOOL: SegTool = { onlyEmpty: false, tool: "brush", erase: false, ball: false, size: 12, unit: "px", wand3d: false, tolerance: 12, maxRadiusMm: 0, opacity: 0.55 };
 
 interface Props {
   type: { name: string; color: string };
@@ -93,11 +95,21 @@ function ToolIcon({ tool }: { tool: SegToolName }) {
   );
 }
 
-function Slider({ label, value, min, max, step, show, onChange, testid }: { label: string; value: number; min: number; max: number; step: number; show: string; onChange(v: number): void; testid?: string }) {
+function Slider({ label, value, min, max, step, show, onChange, testid, stepper }: { label: string; value: number; min: number; max: number; step: number; show: string; onChange(v: number): void; testid?: string; /** the next value for a click on − (-1) or + (1): the slider gets the two buttons */ stepper?: (dir: -1 | 1) => number }) {
   return (
-    <label className="adjust-row">
+    <label className={`adjust-row ${stepper ? "with-steppers" : ""}`}>
       <span className="adjust-label">{label}</span>
+      {stepper && (
+        <button type="button" className="btn adjust-step" aria-label={`${label} smaller`} title={`${label} smaller (,)`} disabled={value <= min} onClick={(e) => { e.preventDefault(); onChange(stepper(-1)); }} data-testid={testid ? `${testid}-minus` : undefined}>
+          −
+        </button>
+      )}
       <input type="range" min={min} max={max} step={step} value={value} data-testid={testid} onChange={(e) => onChange(Number(e.target.value))} onPointerUp={(e) => (e.target as HTMLElement).blur()} />
+      {stepper && (
+        <button type="button" className="btn adjust-step" aria-label={`${label} larger`} title={`${label} larger (.)`} disabled={value >= max} onClick={(e) => { e.preventDefault(); onChange(stepper(1)); }} data-testid={testid ? `${testid}-plus` : undefined}>
+          +
+        </button>
+      )}
       <output className="adjust-val">{show}</output>
     </label>
   );
@@ -266,6 +278,7 @@ export function Segment3DPanel({ type, exclusiveWith, state, message, busy, tool
               {effectiveErase ? "−" : "+"}
             </button>
           </div>
+          <PaintOn tool={tool} onTool={onTool} />
           {tool.tool === "lasso" ? (
             <p className="muted small">Draw around the area in a plane: when you lift the pointer the outline is closed and filled in that slice. Shift turns + and − around while held.</p>
           ) : tool.tool === "brush" ? (
@@ -278,7 +291,7 @@ export function Segment3DPanel({ type, exclusiveWith, state, message, busy, tool
                   3D sphere
                 </button>
               </div>
-              <Slider label="Size" value={tool.size} min={sizeRange(tool.unit).min} max={sizeRange(tool.unit).max} step={sizeRange(tool.unit).step} show={`${tool.size} ${tool.unit === "px" ? "px" : "mm"}`} onChange={(v) => onTool({ size: v })} testid="seg3d-size" />
+              <Slider label="Size" value={tool.size} min={sizeRange(tool.unit).min} max={sizeRange(tool.unit).max} step={sizeRange(tool.unit).step} show={`${tool.size} ${tool.unit === "px" ? "px" : "mm"}`} onChange={(v) => onTool({ size: v })} testid="seg3d-size" stepper={(d) => resized(tool.size, d, tool.unit)} />
               <div className="seg" role="group" aria-label="Unit of the brush size">
                 {(["px", "mm"] as const).map((u) => (
                   <button key={u} className={tool.unit === u ? "active" : ""} aria-pressed={tool.unit === u} onClick={() => switchUnit(u)} title={u === "px" ? "Size in pixels of the plane you draw in" : "Size in millimetres"} data-testid={`seg3d-unit-${u}`}>
@@ -382,6 +395,21 @@ export function Segment3DPanel({ type, exclusiveWith, state, message, busy, tool
   );
 }
 
+/** "Paint on": the tools add only where nothing is annotated yet (in any class), or everywhere. Removing always works on this mask. */
+function PaintOn({ tool, onTool }: { tool: SegTool; onTool(p: Partial<SegTool>): void }) {
+  return (
+      <div className="seg paint-on" role="group" aria-label="Paint on">
+        <span className="paint-on-label muted small">Paint on</span>
+        <button className={tool.onlyEmpty ? "active" : ""} aria-pressed={tool.onlyEmpty} onClick={() => onTool({ onlyEmpty: true })} title="Only paint where nothing is annotated yet (in any class); existing annotations are left as they are" data-testid="seg3d-only-empty">
+          Empty areas
+        </button>
+        <button className={!tool.onlyEmpty ? "active" : ""} aria-pressed={!tool.onlyEmpty} onClick={() => onTool({ onlyEmpty: false })} title="Paint everywhere, also over existing annotations" data-testid="seg3d-anywhere">
+          Anywhere
+        </button>
+      </div>
+  );
+}
+
 /** The few controls that are needed all the time: tool, + / −, undo / redo and the size of the tool. */
 function QuickTools({ tool, onTool, readOnly, busy, state, effectiveErase, inverting, onUndo, onRedo }: { tool: SegTool; onTool(p: Partial<SegTool>): void; readOnly: boolean; busy: boolean; state: MaskState | null; effectiveErase: boolean; inverting: boolean; onUndo(): void; onRedo(): void }) {
   if (readOnly) return <Slider label="Opacity" value={tool.opacity} min={0.1} max={1} step={0.05} show={`${Math.round(tool.opacity * 100)} %`} onChange={(v) => onTool({ opacity: v })} />;
@@ -414,8 +442,9 @@ function QuickTools({ tool, onTool, readOnly, busy, state, effectiveErase, inver
           ↷
         </button>
       </div>
+      <PaintOn tool={tool} onTool={onTool} />
       {brush ? (
-        <Slider label="Size" value={tool.size} min={r.min} max={r.max} step={r.step} show={`${tool.size} ${tool.unit === "px" ? "px" : "mm"}`} onChange={(v) => onTool({ size: v })} testid="seg3d-size" />
+        <Slider label="Size" value={tool.size} min={r.min} max={r.max} step={r.step} show={`${tool.size} ${tool.unit === "px" ? "px" : "mm"}`} onChange={(v) => onTool({ size: v })} testid="seg3d-size" stepper={(d) => resized(tool.size, d, tool.unit)} />
       ) : tool.tool === "wand" ? (
         <Slider label="Tolerance" value={tool.tolerance} min={0} max={100} step={1} show={`${tool.tolerance} %`} onChange={(v) => onTool({ tolerance: v })} testid="seg3d-tolerance" />
       ) : null}

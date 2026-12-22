@@ -1105,3 +1105,10 @@ thead .te-row-num { z-index: 3; }
   .mpr-slider { opacity: 0.85; height: 32px; }
   .mpr-cross-opacity input { width: 140px; height: 32px; }
 }
+/* + / − at the ends of a slider */
+.adjust-row.with-steppers { grid-template-columns: 84px auto 1fr auto 52px; }
+.adjust-step { min-width: 32px; min-height: 32px; padding: 0 8px; font-size: 1.1rem; line-height: 1; }
+.seg3d-dock .adjust-row.with-steppers { grid-template-columns: auto auto 90px auto auto; }
+@media (pointer: coarse) { .adjust-step { min-width: 48px; min-height: 48px; font-size: 1.6rem; } }
+.seg.paint-on { display: flex; align-items: center; gap: 0; }
+.paint-on-label { margin-right: 8px; white-space: nowrap; }
