@@ -1089,3 +1089,10 @@ thead .te-row-num { z-index: 3; }
 .te-table-wrap { scroll-padding-top: 70px; scroll-padding-left: 44px; }
 /* the editor fills the window below the top bar; the grid scrolls inside it, so the header row and the row numbers stay in view */
 .te-shell { height: calc(100dvh - var(--topbar-h, 58px)); box-sizing: border-box; overflow: hidden; }
+/* touch screens (iPad): the + / − of the 3D tools and the buttons next to it are large enough to hit */
+@media (pointer: coarse) {
+  .seg3d-panel.compact .pt-round.seg3d-mode, .seg3d-dock .pt-round.seg3d-mode, .seg3d-panel .pt-round.seg3d-mode { width: 56px; height: 56px; font-size: 2.2rem; line-height: 1; border-width: 2px; }
+  .seg3d-quick .seg3d-tools { gap: 10px; }
+  .seg3d-quick .seg3d-tools .seg.icons button { min-height: 52px; min-width: 52px; }
+  .seg3d-quick .seg3d-tools > .btn { min-width: 52px; min-height: 52px; font-size: 1.5rem; }
+}
