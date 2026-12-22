@@ -243,6 +243,7 @@ export function Render3D({ imageId, masks, linked = null, onHide }: Props) {
       </div>
       <div className="render3d-stage">
         <canvas
+          key={`${imageId}-${size}`} /* a renderer gives its WebGL context up when it ends: the next one needs a canvas of its own */
           ref={canvas}
           data-testid="render3d-canvas"
           onPointerDown={(e) => {

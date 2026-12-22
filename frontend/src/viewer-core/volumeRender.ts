@@ -103,7 +103,7 @@ float shade(vec3 g, vec3 viewDir) {
 
 void main() {
   vec3 dir = normalize(camFwd + camRight * (ndc.x * aspect * tanHalfFov) + camUp * (ndc.y * tanHalfFov));
-  vec3 half_ = ext * 0.5;
+  vec3 half_ = vec3(ext.x, ext.z, ext.y) * 0.5; // the box in the world axes: x = columns, y (up) = slices, z = rows
   vec3 inv = 1.0 / dir;
   vec3 t0 = (-half_ - camPos) * inv;
   vec3 t1 = (half_ - camPos) * inv;
