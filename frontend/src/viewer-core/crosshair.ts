@@ -9,7 +9,7 @@ export class CrosshairLayer {
 
   constructor(private viewer: OpenSeadragon.Viewer) {
     this.canvas = document.createElement("canvas");
-    Object.assign(this.canvas.style, { position: "absolute", inset: "0", pointerEvents: "none" });
+    Object.assign(this.canvas.style, { position: "absolute", inset: "0", pointerEvents: "none", opacity: "var(--cross-opacity, 1)" });
     viewer.canvas.appendChild(this.canvas);
     const redraw = () => this.schedule();
     for (const e of ["animation", "open", "resize", "update-viewport"] as const) viewer.addHandler(e, redraw);

@@ -60,6 +60,16 @@ export function wheelMode(): WheelMode {
     return "zoom";
   }
 }
+/** How opaque the crosshair lines are in the planes (0.1 to 1), remembered in the browser. */
+const CROSS_OPACITY = "exact.mpr.crossOpacity";
+function crossOpacity(): number {
+  try {
+    const v = Number(localStorage.getItem(CROSS_OPACITY));
+    return v >= 0.1 && v <= 1 ? v : 1;
+  } catch {
+    return 1;
+  }
+}
 function rememberWheelMode(m: WheelMode): void {
   try {
     localStorage.setItem(WHEEL_PREFERENCE, m);
@@ -114,6 +124,7 @@ export function MprPage() {
   const [active, setActive] = useState<Plane>(0);
   const [maxed, setMaxed] = useState<Plane | null>(null);
   const [wheelModeState, setWheelModeState] = useState<WheelMode>(wheelMode);
+  const [crossAlpha, setCrossAlpha] = useState(crossOpacity);
   const [render3d, setRender3d] = useState(false);
   useEffect(() => setRender3d(false), [id]);
 
@@ -443,6 +454,27 @@ export function MprPage() {
         >
           Wheel: {wheelModeState}
         </button>
+        <label className="mpr-cross-opacity small muted" title="How opaque the crosshair lines are">
+          Crosshair
+          <input
+            type="range"
+            min={0.1}
+            max={1}
+            step={0.05}
+            value={crossAlpha}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setCrossAlpha(v);
+              try {
+                localStorage.setItem(CROSS_OPACITY, String(v));
+              } catch {
+                /* private window */
+              }
+            }}
+            aria-label="Crosshair opacity"
+            data-testid="cross-opacity"
+          />
+        </label>
         {linkedAll.length > 0 && (
           <button className={`btn ${linkedPanel ? "on" : ""}`} onClick={() => setLinkedPanel((o) => !o)} title="Segmentation files linked to this volume (read-only)" data-testid="linked-toggle">
             Segmentation ({linkedAll.length})
@@ -462,7 +494,7 @@ export function MprPage() {
           Image sets
         </button>
       </header>
-      <div className={`mpr-grid ${maxed != null ? "maxed" : ""}`}>
+      <div className={`mpr-grid ${maxed != null ? "maxed" : ""}`} style={{ "--cross-opacity": crossAlpha } as React.CSSProperties}>
         {shape && planes && voxel
           ? ([0, 1, 2] as Plane[]).map((p) => (
               <Pane key={p} imageId={id} plane={p} shapes={p === 0 ? shapes : null} styles={styles} shape={shape} info={planes[p]} voxel={voxel} active={active === p} maxed={maxed === p} hidden={maxed != null && maxed !== p} onMaximize={() => { setActive(p); setMaxed((m) => (m === p ? null : p)); }}  onActivate={() => setActive(p)} onPick={setVoxel} onStep={(d) => step(p, d)} seg={segPane} others={others} maskOpacity={tool.opacity} linked={linked} linkedOpacity={linkedOpacity} />

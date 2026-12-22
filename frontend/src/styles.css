@@ -1096,3 +1096,12 @@ thead .te-row-num { z-index: 3; }
   .seg3d-quick .seg3d-tools .seg.icons button { min-height: 52px; min-width: 52px; }
   .seg3d-quick .seg3d-tools > .btn { min-width: 52px; min-height: 52px; font-size: 1.5rem; }
 }
+.mpr-cross-opacity { display: inline-flex; align-items: center; gap: 6px; }
+.mpr-cross-opacity input { width: 90px; }
+/* touch screens: the slice buttons (− / +) of each plane and the slider are large enough to hit */
+@media (pointer: coarse) {
+  .mpr-step { width: 48px; height: 48px; font-size: 28px; opacity: 0.9; }
+  .mpr-steps { bottom: 8px; gap: 10px; }
+  .mpr-slider { opacity: 0.85; height: 32px; }
+  .mpr-cross-opacity input { width: 140px; height: 32px; }
+}
