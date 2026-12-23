@@ -55,6 +55,12 @@ download is unaffected. Your settings are remembered for the next image.
 ### Frames, volumes and movies
 * **Z-stacks and movies** get a frame slider; `Shift+E` / `Shift+Q` or `Page Up` / `Page Down` step through frames, `Space`
   plays a movie (right click on the play button chooses the speed).
+  An MP4 that a browser can play itself (H.264, 4:2:0, constant frame rate, the index at the start of the file – what
+  `ffmpeg -movflags +faststart` writes) is streamed from the original file while it plays, so even long and large movies
+  run smoothly and need no extra disk space; the annotations stay on top, and a paused frame is the exact frame of the file
+  again. Other movies (AVI, HEVC, variable frame rate, an index at the end of the file, rotated recordings) are read frame
+  by frame, which is fine for small or slow recordings and slow for large ones. To make such a file streamable, convert it:
+  `ffmpeg -i in.mov -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
 * **NIfTI and DICOM volumes** open in a **three-plane view** (axial, coronal, sagittal) with a crosshair. Click in a plane to
   move it, scroll to zoom (**Shift** + scroll steps through the slices; the button **Wheel: zoom / slices** in the top bar swaps the two, and the choice is remembered). *Single plane* switches back to the ordinary viewer.
 

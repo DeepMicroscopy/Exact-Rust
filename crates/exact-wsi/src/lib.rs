@@ -21,6 +21,19 @@ pub mod tiff;
 pub mod tiff_write;
 #[cfg(feature = "video")]
 pub mod video;
+
+/// Can a browser play this file as it is (see `video::browser_playable`)? Always false without the `video` feature.
+pub fn browser_playable(path: &str) -> bool {
+    #[cfg(feature = "video")]
+    {
+        video::browser_playable(path)
+    }
+    #[cfg(not(feature = "video"))]
+    {
+        let _ = path;
+        false
+    }
+}
 pub mod vsi;
 
 use image::RgbaImage;
@@ -100,6 +113,11 @@ pub trait Slide: Send + Sync {
     /// Frames per second of a movie or time series (the speed it was recorded at), when the file knows it.
     fn frame_rate(&self) -> Option<f64> {
         None
+    }
+    /// A movie file that a browser can play as it is (so the viewer streams the file instead of reading it frame by frame), with the
+    /// frame numbers of this reader.
+    fn browser_playable(&self) -> bool {
+        false
     }
     /// One label per frame (`z=1.20 mm`, `3.50 s (42)`, ...); empty if the format has none.
     fn frame_labels(&self) -> Vec<String> {

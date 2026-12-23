@@ -33,6 +33,7 @@ import { ScaleBar } from "../components/ScaleBar";
 import { ZoomSlider } from "../components/ZoomSlider";
 import { zoomFactor } from "../viewer-core/zoomStep";
 import { coverageOf, ZBlender } from "../viewer-core/zBlend";
+import { canStreamFrames, DIRECT_RATE_RANGE, DirectVideo } from "../viewer-core/directVideo";
 import type { ZRange } from "../viewer-core/zFormat";
 import { RepairBanner } from "../components/RepairBanner";
 import { TimeSlider, ZSlider } from "../components/FrameControls";
@@ -73,6 +74,8 @@ interface Meta {
   frame_labels?: string[];
   /** frames per second of a movie, when the file says */
   frame_rate?: number | null;
+  /** a movie the browser can play as it is: streamed from /api/v2/images/{id}/video while it plays */
+  video_direct?: boolean;
   z_range?: ZRange | null;
   planes: { plane: number; name: string; frames: number; frame_descriptors: string[] }[] | null;
 }
@@ -142,6 +145,9 @@ export function ViewerPage() {
   const layerRef = useRef<AnnotationLayer | null>(null);
   const resultLayerRef = useRef<PluginResultLayer | null>(null);
   const blenderRef = useRef<ZBlender | null>(null);
+  const directRef = useRef<DirectVideo | null>(null);
+  /** the frame a paused movie is waiting for: the video over the image goes when the tiles show exactly that frame */
+  const handOver = useRef<number | null>(null);
   const [pos, setPosState] = useState(0); // (fractional) frame position
   const posRef = useRef(0);
   const frameFor = useRef<number | null>(null);
@@ -386,7 +392,10 @@ export function ViewerPage() {
   const setPos = useCallback((v: number) => {
     posRef.current = v;
     setPosState(v);
-    blenderRef.current?.setPosition(v);
+    // while the file is streamed the picture comes from the video: a move only seeks it, no tiles are loaded
+    const dv = directRef.current;
+    if (dv?.playing) dv.seek(Math.round(v));
+    else blenderRef.current?.setPosition(v);
     urlWriter.current();
   }, []);
 
@@ -596,6 +605,12 @@ export function ViewerPage() {
     const blender = new ZBlender(viewer, frames, (f) => loadTileSource(id, z, f), {
       blend,
       onBusy: setPlaneBusy,
+      onShown: (f) => {
+        if (handOver.current !== null && f === handOver.current) {
+          handOver.current = null;
+          directRef.current?.hide();
+        }
+      },
       onReady: () => {
         viewer.viewport.goHome(true);
         const first = viewer.world.getItemAt(0);
@@ -712,9 +727,63 @@ export function ViewerPage() {
       return !p;
     });
   }, [frames, setPos]);
+  // a movie the browser can play as it is is streamed through a <video> over the image; anything else is read frame by frame
+  const planeW = planeDims?.w ?? 0;
+  const planeH = planeDims?.h ?? 0;
+  const videoDirect = !!meta.data?.video_direct && canStreamFrames() && !!nativeFps && !!planeDims;
+  const rate = nativeFps ? fps / nativeFps : 1;
+  const rateOk = rate >= DIRECT_RATE_RANGE[0] && rate <= DIRECT_RATE_RANGE[1];
+  const [directFailed, setDirectFailed] = useState(false);
+  useEffect(() => setDirectFailed(false), [id]);
+  const streaming = videoDirect && rateOk && !directFailed;
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !videoDirect || !planeW || !planeH || !nativeFps) return;
+    const dv = new DirectVideo(viewer, `/api/v2/images/${id}/video`, { w: planeW, h: planeH }, nativeFps, frames, {
+      onFrame: (f) => {
+        posRef.current = f;
+        setPosState(f);
+      },
+      onEnded: () => setPlaying(false),
+      onError: () => {
+        setDirectFailed(true);
+        setPlaying(false);
+      },
+    });
+    directRef.current = dv;
+    return () => {
+      dv.destroy();
+      if (directRef.current === dv) directRef.current = null;
+    };
+  }, [id, videoDirect, planeW, planeH, nativeFps, frames]);
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  useEffect(() => {
+    if (!playing || !streaming) return;
+    const dv = directRef.current;
+    if (!dv) return;
+    handOver.current = null;
+    if (blenderRef.current) blenderRef.current.ahead = 0;
+    void dv.play(Math.round(posRef.current), rateRef.current);
+    return () => {
+      const f = dv.playing ? dv.pause() : Math.round(posRef.current); // the file may have ended by itself
+      // the exact frame comes from the tiles again; the video leaves when they show it (or after a moment)
+      handOver.current = f;
+      setPos(f);
+      window.setTimeout(() => {
+        if (handOver.current === f) {
+          handOver.current = null;
+          dv.hide();
+        }
+      }, 1500);
+    };
+  }, [playing, streaming, setPos]);
+  useEffect(() => {
+    if (streaming && directRef.current?.playing) directRef.current.setRate(rate);
+  }, [rate, streaming]);
   useEffect(() => {
     if (blenderRef.current) blenderRef.current.ahead = playing ? 6 : kind === "volume" ? 1 : 2; // load further ahead while playing; a volume slice is expensive
-    if (!playing) return;
+    if (!playing || streaming) return;
     let raf = 0;
     let last = performance.now();
     let acc = 0;
@@ -737,7 +806,7 @@ export function ViewerPage() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, fps, frames, setPos, kind]);
+  }, [playing, streaming, fps, frames, setPos, kind]);
   useEffect(() => setPlaying(false), [id]);
 
   // ---- keyboard ---------------------------------------------------------------------------------------------------

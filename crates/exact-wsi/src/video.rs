@@ -23,6 +23,8 @@ unsafe impl Send for Decoder {}
 
 pub struct Video {
     path: String,
+    /// the browser can play the file itself (H.264 in MP4, constant frame rate, index first): see `browser_playable`
+    direct: bool,
     width: u32,
     height: u32,
     frames: i64,
@@ -76,8 +78,10 @@ impl Video {
             return err("video without frames");
         }
         let start = st.start_time();
+        let direct = browser_playable(path);
         Ok(Self {
             path: path.to_string(),
+            direct,
             width,
             height,
             frames,
@@ -109,7 +113,7 @@ impl Video {
         let stream = st.index();
         let ctx = ff::codec::context::Context::from_parameters(st.parameters()).map_err(ferr)?;
         let decoder = ctx.decoder().video().map_err(ferr)?;
-        let scaler = ff::software::scaling::Context::get(
+        let mut scaler = ff::software::scaling::Context::get(
             decoder.format(),
             decoder.width(),
             decoder.height(),
@@ -119,6 +123,44 @@ impl Video {
             ff::software::scaling::Flags::BILINEAR,
         )
         .map_err(ferr)?;
+        // The YUV -> RGB matrix of the file (swscale assumes BT.601 otherwise): BT.709 for HD material without a tag, as browsers and
+        // players do, so that a frame read here looks like the one a browser plays.
+        {
+            use ff::color::{Range, Space};
+            let table = match decoder.color_space() {
+                Space::BT709 => ff::ffi::SWS_CS_ITU709,
+                Space::BT470BG | Space::SMPTE170M => ff::ffi::SWS_CS_ITU601,
+                Space::SMPTE240M => ff::ffi::SWS_CS_SMPTE240M,
+                Space::BT2020NCL | Space::BT2020CL => ff::ffi::SWS_CS_BT2020,
+                // untagged: HD is BT.709 and the rest BT.601 (JPEG-style material always), the rule browsers follow
+                _ if decoder.format() == ff::format::Pixel::YUVJ420P
+                    || decoder.format() == ff::format::Pixel::YUVJ422P =>
+                {
+                    ff::ffi::SWS_CS_ITU601
+                }
+                _ if decoder.height() >= 720 || decoder.width() > 1024 => ff::ffi::SWS_CS_ITU709,
+                _ => ff::ffi::SWS_CS_ITU601,
+            };
+            let src_full = i32::from(
+                decoder.color_range() == Range::JPEG
+                    || decoder.format() == ff::format::Pixel::YUVJ420P,
+            );
+            // SAFETY: the scaler is a live SwsContext owned by `scaler`; the coefficient tables are static data of libswscale
+            unsafe {
+                let coeffs = ff::ffi::sws_getCoefficients(table);
+                let dst = ff::ffi::sws_getCoefficients(ff::ffi::SWS_CS_DEFAULT);
+                ff::ffi::sws_setColorspaceDetails(
+                    scaler.as_mut_ptr(),
+                    coeffs,
+                    src_full,
+                    dst,
+                    1,
+                    0,
+                    1 << 16,
+                    1 << 16,
+                );
+            }
+        }
         Ok(Decoder {
             input,
             decoder,
@@ -235,6 +277,9 @@ impl Slide for Video {
     fn frame_rate(&self) -> Option<f64> {
         (self.fps > 0.0).then_some(self.fps)
     }
+    fn browser_playable(&self) -> bool {
+        self.direct
+    }
     fn frame_labels(&self) -> Vec<String> {
         self.frame_descriptors()
     }
@@ -256,5 +301,169 @@ impl Slide for Video {
             // Django answers a failed frame read with a transparent tile
             Err(_) => Ok(RgbaImage::new(w, h)),
         }
+    }
+}
+
+/// Whether the file can be played by a browser's own `<video>` element exactly as it is, and with the frame numbers of this reader
+/// (`index = round(time * fps)`): MP4 or QuickTime with H.264 (baseline, main or high profile, 4:2:0, at most 4096 x 4096), a constant
+/// frame rate, no rotation, a start at time 0, and the index (`moov`) in front of the media data so that seeking needs no second pass.
+/// Everything else keeps being read frame by frame.
+pub fn browser_playable(path: &str) -> bool {
+    probe_playable(path).unwrap_or(false)
+}
+
+fn probe_playable(path: &str) -> Option<bool> {
+    let lower = path.to_ascii_lowercase();
+    if !(lower.ends_with(".mp4") || lower.ends_with(".m4v") || lower.ends_with(".mov"))
+        || !moov_first(path)?
+    {
+        return Some(false);
+    }
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = ff::init();
+        ff::util::log::set_level(ff::util::log::Level::Error);
+    });
+    let input = ff::format::input(&path).ok()?;
+    let st = input.streams().best(ff::media::Type::Video)?;
+    let par = st.parameters();
+    // SAFETY: `par` owns a valid AVCodecParameters for the lifetime of this function; only plain fields are read
+    let (codec_id, profile, format, w, h, field_order, sar) = unsafe {
+        let p = par.as_ptr();
+        (
+            (*p).codec_id,
+            (*p).profile,
+            (*p).format,
+            (*p).width,
+            (*p).height,
+            (*p).field_order,
+            (*p).sample_aspect_ratio,
+        )
+    };
+    // square pixels: a browser stretches a picture with another pixel aspect, this reader does not
+    if sar.num != 0 && sar.den != 0 && sar.num != sar.den {
+        return Some(false);
+    }
+    if codec_id != ff::ffi::AVCodecID::AV_CODEC_ID_H264 {
+        return Some(false);
+    }
+    // 66 baseline (578 constrained), 77 main, 100 high; 4:2:0 only (also the "full range" flavour)
+    let profile_ok = matches!(profile, 66 | 77 | 100 | 578);
+    let pix_ok = format == ff::ffi::AVPixelFormat::AV_PIX_FMT_YUV420P as i32
+        || format == ff::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32;
+    let progressive = matches!(
+        field_order,
+        ff::ffi::AVFieldOrder::AV_FIELD_PROGRESSIVE | ff::ffi::AVFieldOrder::AV_FIELD_UNKNOWN
+    );
+    if !profile_ok || !pix_ok || !progressive || w <= 0 || h <= 0 || w > 4096 || h > 4096 {
+        return Some(false);
+    }
+    // constant frame rate: the nominal and the average rate agree, and the number of frames fits the duration
+    let (r, a) = (st.rate(), st.avg_frame_rate());
+    if r.denominator() == 0 || r.numerator() == 0 || a.denominator() == 0 || a.numerator() == 0 {
+        return Some(false);
+    }
+    let (rf, af) = (
+        r.numerator() as f64 / r.denominator() as f64,
+        a.numerator() as f64 / a.denominator() as f64,
+    );
+    if (rf - af).abs() > 0.002 * rf {
+        return Some(false);
+    }
+    let tb = st.time_base();
+    let tbf = tb.numerator() as f64 / tb.denominator().max(1) as f64;
+    let start = st.start_time();
+    if start != ff::ffi::AV_NOPTS_VALUE && (start as f64 * tbf).abs() > 0.5 / rf {
+        return Some(false);
+    }
+    if st.frames() > 0
+        && st.duration() > 0
+        && ((st.duration() as f64 * tbf * rf) - st.frames() as f64).abs() > 1.5
+    {
+        return Some(false);
+    }
+    // a rotated recording is turned by the browser but not by this reader: the two would not agree
+    if st.metadata().get("rotate").is_some_and(|v| v.trim() != "0") {
+        return Some(false);
+    }
+    if st
+        .side_data()
+        .any(|d| d.kind() == ff::packet::side_data::Type::DisplayMatrix)
+    {
+        return Some(false);
+    }
+    Some(true)
+}
+
+/// Is the `moov` box (the index of an MP4 file) in front of the media data (`mdat`)? Reads only the box headers.
+fn moov_first(path: &str) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut pos = 0u64;
+    for _ in 0..64 {
+        if pos + 8 > len {
+            return Some(false);
+        }
+        f.seek(SeekFrom::Start(pos)).ok()?;
+        let mut h = [0u8; 8];
+        f.read_exact(&mut h).ok()?;
+        let mut size = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+        match &h[4..8] {
+            b"moov" => return Some(true),
+            b"mdat" => return Some(false),
+            _ => {}
+        }
+        if size == 1 {
+            let mut b = [0u8; 8];
+            f.read_exact(&mut b).ok()?;
+            size = u64::from_be_bytes(b);
+        } else if size == 0 {
+            return Some(false);
+        }
+        if size < 8 {
+            return Some(false);
+        }
+        pos += size;
+    }
+    Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_index_must_come_before_the_media_data() {
+        let dir = std::env::temp_dir().join(format!("exact-moov-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let boxed = |name: &[u8; 4], body: usize| {
+            let mut v = ((8 + body) as u32).to_be_bytes().to_vec();
+            v.extend_from_slice(name);
+            v.extend(std::iter::repeat_n(0u8, body));
+            v
+        };
+        let fast = dir.join("fast.mp4");
+        std::fs::write(
+            &fast,
+            [
+                boxed(b"ftyp", 8),
+                boxed(b"free", 4),
+                boxed(b"moov", 20),
+                boxed(b"mdat", 100),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        let slow = dir.join("slow.mp4");
+        std::fs::write(
+            &slow,
+            [boxed(b"ftyp", 8), boxed(b"mdat", 100), boxed(b"moov", 20)].concat(),
+        )
+        .unwrap();
+        assert_eq!(moov_first(fast.to_str().unwrap()), Some(true));
+        assert_eq!(moov_first(slow.to_str().unwrap()), Some(false));
+        assert!(!browser_playable(slow.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

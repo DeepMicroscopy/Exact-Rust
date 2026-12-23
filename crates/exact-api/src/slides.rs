@@ -186,6 +186,7 @@ pub fn routes() -> Router<AppState> {
     .route("/api/v2/images/{pk}/download", get(download))
     .route("/api/v2/images/download", get(download_many))
     .route("/api/v2/images/{pk}/metadata", get(metadata))
+    .route("/api/v2/images/{pk}/video", get(video_stream))
     .route(
         "/api/v2/images/{pk}/associated-images/{name}",
         get(associated_image),
@@ -964,6 +965,8 @@ async fn metadata(
             "frame_kind": slide.frame_kind().as_str(),
             "frame_labels": slide.frame_labels(),
             "frame_rate": slide.frame_rate(),
+            // a movie the browser can play as it is: the viewer streams `/api/v2/images/{id}/video` instead of reading frame by frame
+            "video_direct": slide.browser_playable(),
             "z_range": slide.z_positions().and_then(|(z, unit)| Some(json!({"start": z.first()?, "end": z.last()?, "positions": z, "unit": unit}))),
         }))
     })
@@ -1245,6 +1248,66 @@ async fn update_image_cache(
     .map_err(blocking_err)?
     .map_err(slide_err)?;
     Ok(Json(out))
+}
+
+/// The movie file itself with `Range` support, for the `<video>` element of the viewer; only for files a browser can play as they are
+/// (the probe is remembered per file and modification time).
+async fn video_stream(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(pk): Path<String>,
+    req: axum::extract::Request,
+) -> ApiResult<Response> {
+    use tower::ServiceExt;
+    static PLAYABLE: std::sync::OnceLock<Cache<(String, u64), bool>> = std::sync::OnceLock::new();
+    let img = viewer_image(&s, &headers, &pk).await?;
+    let path = img.path(&s, 1, 1);
+    let key = (
+        path.to_string_lossy().into_owned(),
+        std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    );
+    let cache = PLAYABLE.get_or_init(|| Cache::new(512));
+    let ok = match cache.get(&key) {
+        Some(v) => v,
+        None => {
+            let p = key.0.clone();
+            let v = tokio::task::spawn_blocking(move || exact_wsi::browser_playable(&p))
+                .await
+                .map_err(blocking_err)?;
+            cache.insert(key, v);
+            v
+        }
+    };
+    if !ok {
+        return Err(ApiError::not_found(
+            "This file is not a movie a browser can play as it is.",
+        ));
+    }
+    let mut res = tower_http::services::ServeFile::new(&path)
+        .oneshot(req)
+        .await
+        .map_err(|e| ApiError::from(exact_core::Error::Internal(e.to_string())))?
+        .map(axum::body::Body::new);
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("video/mp4"),
+    );
+    // the file is not to be compressed on its way (the response layer would otherwise try for a full 200 answer)
+    h.insert(
+        header::CONTENT_ENCODING,
+        header::HeaderValue::from_static("identity"),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, max-age=3600"),
+    );
+    Ok(res)
 }
 
 async fn download(
