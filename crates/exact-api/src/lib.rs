@@ -19,6 +19,7 @@ pub mod compat;
 pub mod error;
 pub mod errorlog;
 pub mod health;
+pub mod links;
 pub mod media;
 pub mod page;
 pub mod repair;

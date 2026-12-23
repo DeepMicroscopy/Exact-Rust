@@ -136,13 +136,16 @@ async fn can_edit(s: &AppState, p: &Principal, set: i64) -> ApiResult<()> {
 }
 
 fn file_of(s: &AppState, r: &Linked) -> PathBuf {
-    s.slides.root().join(&r.set_path).join(&r.filename)
+    crate::links::resolve(
+        s.slides.root(),
+        s.slides.root().join(&r.set_path).join(&r.filename),
+    )
 }
 
 fn volume_of(s: &AppState, r: &Linked) -> Option<PathBuf> {
     r.image_file
         .as_ref()
-        .map(|f| s.slides.root().join(&r.set_path).join(f))
+        .map(|f| crate::links::resolve(s.slides.root(), s.slides.root().join(&r.set_path).join(f)))
 }
 
 fn json_of(r: &Linked) -> Value {

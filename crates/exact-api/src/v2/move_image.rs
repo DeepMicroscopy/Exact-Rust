@@ -371,11 +371,13 @@ async fn do_move(s: &AppState, p: &Principal, image_id: i64, set_id: i64) -> Res
     }
     #[cfg(unix)]
     for (link, name) in links {
-        let abs = std::fs::canonicalize(&dst_root)
-            .unwrap_or(dst_root.clone())
-            .join(name);
+        // relative (`../<set folder>/<file>`): an absolute target only exists for the machine or container that made it
+        let rel = dst_root
+            .file_name()
+            .map(|d| PathBuf::from("..").join(d).join(&name))
+            .unwrap_or_else(|| dst_root.join(&name));
         let _ = std::fs::remove_file(&link);
-        if let Err(e) = std::os::unix::fs::symlink(&abs, &link) {
+        if let Err(e) = std::os::unix::fs::symlink(&rel, &link) {
             tracing::error!(
                 "could not update link {} after moving image {image_id}: {e}",
                 link.display()

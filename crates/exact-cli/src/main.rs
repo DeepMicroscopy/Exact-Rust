@@ -46,6 +46,13 @@ enum Cmd {
     Inspect { file: PathBuf },
     /// Repair one damaged TIFF in place: pyramid rebuilt from level 0, original kept as `<name>.orig.<ext>`.
     RepairImage { file: PathBuf },
+    /// Symbolic links in the image store (copies of an image in another set, made by EXACT) whose target is an absolute path of
+    /// another container (`/home/app/web/images/...`): list them, and with --apply rewrite them to relative links that work anywhere.
+    FixLinks {
+        /// Rewrite the links (without it only lists them).
+        #[arg(long)]
+        apply: bool,
+    },
     /// Read every stored passkey (`passkeys_userpasskey`) the way the server does and report those it cannot use (reads only).
     AuditPasskeys,
     /// NRRD files (3D Slicer segmentations) that were uploaded as images cannot be shown; turn them into segmentation files of their
@@ -197,6 +204,32 @@ async fn main() -> anyhow::Result<()> {
                 "repaired ({} levels); original kept as {}",
                 r.levels,
                 r.backup.display()
+            );
+        }
+        Cmd::FixLinks { apply } => {
+            let r = exact_api::links::fix(&cfg.image_path, apply)?;
+            let (fixed, missing) = (r.fixed, r.missing);
+            for f in &fixed {
+                println!(
+                    "{} {}: {} -> {}",
+                    if apply { "fixed" } else { "would fix" },
+                    f.link.display(),
+                    f.old.display(),
+                    f.new.display()
+                );
+            }
+            for (l, t) in &missing {
+                println!("target not found {}: {}", l.display(), t.display());
+            }
+            println!(
+                "{} link(s) {}, {} whose target is not in this image store",
+                fixed.len(),
+                if apply {
+                    "rewritten"
+                } else {
+                    "to rewrite (use --apply)"
+                },
+                missing.len()
             );
         }
         Cmd::AuditPasskeys => {

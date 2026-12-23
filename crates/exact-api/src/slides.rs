@@ -227,10 +227,13 @@ impl ImageRow {
     }
 
     pub(crate) fn path(&self, s: &AppState, z: i64, frame: i64) -> PathBuf {
-        s.slides
-            .root
-            .join(&self.set_path)
-            .join(self.file_name(z, frame))
+        crate::links::resolve(
+            &s.slides.root,
+            s.slides
+                .root
+                .join(&self.set_path)
+                .join(self.file_name(z, frame)),
+        )
     }
 
     /// Server-owned thumbnail cache entry. Keyed by image id plus the source file's size and mtime, so a replaced
