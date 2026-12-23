@@ -1136,9 +1136,7 @@ mod tests {
         assert!(painted > 0);
         // columns 0..4 of the first row are held by another mask
         let mut occ = vec![0u8; T * T];
-        for c in 0..4 {
-            occ[c] = 1;
-        }
+        occ[..4].fill(1);
         let key = j.keys()[0];
         let skipped = keep_out(&mut m, &j, &HashMap::from([(key, occ)]));
         assert!(skipped > 0 && skipped <= 4);

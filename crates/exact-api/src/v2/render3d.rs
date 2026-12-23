@@ -211,7 +211,6 @@ mod tests {
             ext: [100.0; 3],
             cor: (2000, 2000),
             sag: (2000, 2000),
-            ..geom()
         };
         let (a, b, c) = render_dims(&big, 1024);
         assert!(a * b * c <= MAX_CELLS && a == b && b == c && a > 300);
