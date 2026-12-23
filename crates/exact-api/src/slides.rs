@@ -1291,7 +1291,7 @@ async fn video_stream(
     let mut res = tower_http::services::ServeFile::new(&path)
         .oneshot(req)
         .await
-        .map_err(|e| ApiError::from(exact_core::Error::Internal(e.to_string())))?
+        .unwrap_or_else(|e| match e {}) // the error type is Infallible
         .map(axum::body::Body::new);
     let h = res.headers_mut();
     h.insert(
