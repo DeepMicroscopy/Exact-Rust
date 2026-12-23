@@ -5,6 +5,7 @@ pub mod crop;
 pub mod czi;
 pub mod deepzoom;
 pub mod dicom;
+pub mod faststart;
 pub mod formats;
 pub mod generator;
 pub mod generic_tiff;
@@ -27,6 +28,19 @@ pub fn browser_playable(path: &str) -> bool {
     #[cfg(feature = "video")]
     {
         video::browser_playable(path)
+    }
+    #[cfg(not(feature = "video"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Is the index (`moov`) of this MP4 in front of its media data? (false for other files)
+pub fn index_first(path: &str) -> bool {
+    #[cfg(feature = "video")]
+    {
+        video::moov_first(path).unwrap_or(false)
     }
     #[cfg(not(feature = "video"))]
     {

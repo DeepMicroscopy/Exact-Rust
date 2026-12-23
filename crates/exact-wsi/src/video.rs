@@ -306,7 +306,8 @@ impl Slide for Video {
 
 /// Whether the file can be played by a browser's own `<video>` element exactly as it is, and with the frame numbers of this reader
 /// (`index = round(time * fps)`): MP4 or QuickTime with H.264 (baseline, main or high profile, 4:2:0, at most 4096 x 4096), a constant
-/// frame rate, no rotation, a start at time 0, and the index (`moov`) in front of the media data so that seeking needs no second pass.
+/// frame rate, no rotation, a start at time 0. The index (`moov`) may also be behind the media data: the server then sends the file with the index moved to the front
+/// (see `faststart`).
 /// Everything else keeps being read frame by frame.
 pub fn browser_playable(path: &str) -> bool {
     probe_playable(path).unwrap_or(false)
@@ -315,7 +316,7 @@ pub fn browser_playable(path: &str) -> bool {
 fn probe_playable(path: &str) -> Option<bool> {
     let lower = path.to_ascii_lowercase();
     if !(lower.ends_with(".mp4") || lower.ends_with(".m4v") || lower.ends_with(".mov"))
-        || !moov_first(path)?
+        || !(moov_first(path)? || crate::faststart::Faststart::open(path).is_some())
     {
         return Some(false);
     }
@@ -396,7 +397,7 @@ fn probe_playable(path: &str) -> Option<bool> {
 }
 
 /// Is the `moov` box (the index of an MP4 file) in front of the media data (`mdat`)? Reads only the box headers.
-fn moov_first(path: &str) -> Option<bool> {
+pub fn moov_first(path: &str) -> Option<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();

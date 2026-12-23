@@ -1288,11 +1288,15 @@ async fn video_stream(
             "This file is not a movie a browser can play as it is.",
         ));
     }
-    let mut res = tower_http::services::ServeFile::new(&path)
-        .oneshot(req)
-        .await
-        .unwrap_or_else(|e| match e {}) // the error type is Infallible
-        .map(axum::body::Body::new);
+    let mut res = if exact_wsi::index_first(&path.to_string_lossy()) {
+        tower_http::services::ServeFile::new(&path)
+            .oneshot(req)
+            .await
+            .unwrap_or_else(|e| match e {}) // the error type is Infallible
+            .map(axum::body::Body::new)
+    } else {
+        faststart_response(&path, req.headers()).await?
+    };
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
@@ -1307,6 +1311,122 @@ async fn video_stream(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("private, max-age=3600"),
     );
+    Ok(res)
+}
+
+/// A movie with its index behind the media data, answered (also for `Range`) as if the index were in front (`exact_wsi::faststart`).
+async fn faststart_response(
+    path: &std::path::Path,
+    req_headers: &HeaderMap,
+) -> ApiResult<Response> {
+    use exact_wsi::faststart::{Faststart, Piece};
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    static LAYOUTS: std::sync::OnceLock<Cache<(String, u64), std::sync::Arc<Faststart>>> =
+        std::sync::OnceLock::new();
+    let p = path.to_string_lossy().into_owned();
+    let mtime = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cache = LAYOUTS.get_or_init(|| Cache::new(64));
+    let fs = match cache.get(&(p.clone(), mtime)) {
+        Some(f) => f,
+        None => {
+            let q = p.clone();
+            let f = tokio::task::spawn_blocking(move || Faststart::open(&q))
+                .await
+                .map_err(blocking_err)?
+                .ok_or_else(|| {
+                    ApiError::not_found("This file is not a movie a browser can play as it is.")
+                })?;
+            let f = std::sync::Arc::new(f);
+            cache.insert((p.clone(), mtime), f.clone());
+            f
+        }
+    };
+    // a single byte range: bytes=a-b, bytes=a-, bytes=-n
+    let total = fs.len;
+    let range = req_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes="))
+        .map(|v| v.split(',').next().unwrap_or("").trim().to_string());
+    let (status, start, end) = match range {
+        None => (StatusCode::OK, 0, total.saturating_sub(1)),
+        Some(r) => {
+            let (a, b) = r.split_once('-').unwrap_or(("", ""));
+            let parsed = match (a.parse::<u64>().ok(), b.parse::<u64>().ok()) {
+                (Some(a), Some(b)) if a <= b => Some((a, b.min(total.saturating_sub(1)))),
+                (Some(_), None) if !b.is_empty() => None,
+                (Some(a), None) => Some((a, total.saturating_sub(1))),
+                (None, Some(n)) if n > 0 => {
+                    Some((total.saturating_sub(n), total.saturating_sub(1)))
+                }
+                _ => None,
+            };
+            match parsed {
+                Some((a, b)) if a < total => (StatusCode::PARTIAL_CONTENT, a, b),
+                _ => {
+                    let mut res = Response::new(axum::body::Body::empty());
+                    *res.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                    res.headers_mut().insert(
+                        header::CONTENT_RANGE,
+                        header::HeaderValue::from_str(&format!("bytes */{total}")).unwrap(),
+                    );
+                    return Ok(res);
+                }
+            }
+        }
+    };
+    let path = path.to_path_buf();
+    let body = futures_util::stream::iter(fs.pieces(start, end))
+        .map(move |piece| match piece {
+            Piece::Mem(b) => futures_util::stream::once(std::future::ready(
+                Ok::<_, std::io::Error>(axum::body::Bytes::from(b)),
+            ))
+            .boxed(),
+            Piece::File { off, len } => {
+                let path = path.clone();
+                futures_util::stream::once(async move {
+                    let opened = async {
+                        let mut f = tokio::fs::File::open(&path).await?;
+                        f.seek(std::io::SeekFrom::Start(off)).await?;
+                        Ok::<_, std::io::Error>(f)
+                    }
+                    .await;
+                    match opened {
+                        Ok(f) => {
+                            tokio_util::io::ReaderStream::with_capacity(f.take(len), 256 * 1024)
+                                .boxed()
+                        }
+                        Err(e) => futures_util::stream::once(std::future::ready(Err(e))).boxed(),
+                    }
+                })
+                .flatten()
+                .boxed()
+            }
+        })
+        .flatten();
+    let mut res = Response::new(axum::body::Body::from_stream(body));
+    *res.status_mut() = status;
+    let h = res.headers_mut();
+    h.insert(
+        header::ACCEPT_RANGES,
+        header::HeaderValue::from_static("bytes"),
+    );
+    h.insert(
+        header::CONTENT_LENGTH,
+        header::HeaderValue::from(end - start + 1),
+    );
+    if status == StatusCode::PARTIAL_CONTENT {
+        h.insert(
+            header::CONTENT_RANGE,
+            header::HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")).unwrap(),
+        );
+    }
     Ok(res)
 }
 

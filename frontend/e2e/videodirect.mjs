@@ -1,5 +1,5 @@
 // Movies a browser can play as they are are streamed through a <video> over the image; others are read frame by frame.
-// Needs test movies: node e2e/videodirect.mjs [baseUrl] [folder with direct.mp4 (H.264, index first), slow.mp4 (index last), mjpeg.avi]
+// Needs test movies: node e2e/videodirect.mjs [baseUrl] [folder with direct.mp4 (H.264, index first), slow.mp4 (the same with the index last), mjpeg.avi]
 import { chromium } from "playwright-core";
 import { existsSync } from "node:fs";
 const base = process.argv[2] ?? "http://127.0.0.1:8002";
@@ -47,7 +47,7 @@ try {
   const meta = async (id) => (await api("GET", `/api/v2/images/${id}/metadata`)).body;
   const [md, ms, mj] = [await meta(ids[names[0]]), await meta(ids[names[1]]), await meta(ids[names[2]])];
   check(md.video_direct === true && md.frames === 600 && Math.abs(md.frame_rate - 25) < 0.01, `a faststart H.264 MP4 is offered for streaming (${md.frames} frames at ${md.frame_rate})`);
-  check(ms.video_direct === false, "the same file with the index at the end is not");
+  check(ms.video_direct === true && ms.frames === md.frames, "the same file with the index at the end is offered too (the server sends it with the index moved to the front)");
   check(mj.video_direct === false, "an MJPEG AVI is not");
   // the endpoint: ranges for the playable one, 404 for the others
   const probe = await page.evaluate(async (id) => {
@@ -55,7 +55,19 @@ try {
     return { status: r.status, type: r.headers.get("content-type"), range: r.headers.get("content-range"), len: (await r.arrayBuffer()).byteLength, enc: r.headers.get("content-encoding") };
   }, ids[names[0]]);
   check(probe.status === 206 && probe.len === 100 && /^bytes 0-99\//.test(probe.range ?? "") && probe.type === "video/mp4", `the video endpoint answers a Range request with 206 (${probe.status}, ${probe.range})`);
-  check((await page.evaluate(async (id) => (await fetch(`/api/v2/images/${id}/video`)).status, ids[names[1]])) === 404, "a file that is not directly playable gets 404");
+  check((await page.evaluate(async (id) => (await fetch(`/api/v2/images/${id}/video`)).status, ids[names[2]])) === 404, "a file that is not directly playable gets 404");
+  const slowFile = files[1].buffer;
+  const sp = await page.evaluate(async (id) => {
+    const full = new Uint8Array(await (await fetch(`/api/v2/images/${id}/video`)).arrayBuffer());
+    const part = await fetch(`/api/v2/images/${id}/video`, { headers: { Range: "bytes=100-299" } });
+    const tail = await fetch(`/api/v2/images/${id}/video`, { headers: { Range: "bytes=-50" } });
+    const bad = await fetch(`/api/v2/images/${id}/video`, { headers: { Range: "bytes=999999999-" }, cache: "no-store" });
+    const first = new Uint8Array(await part.arrayBuffer());
+    return { len: full.length, head: Array.from(full.slice(4, 8)), moovAt: (() => { for (let i = 0; i + 4 < 400; i++) if (full[i] === 0x6d && full[i + 1] === 0x6f && full[i + 2] === 0x6f && full[i + 3] === 0x76) return i - 4; return -1; })(), same: Array.from(first).every((b, i) => b === full[100 + i]), ps: part.status, pr: part.headers.get("content-range"), ts: tail.status, tr: tail.headers.get("content-range"), bs: bad.status };
+  }, ids[names[1]]);
+  check(sp.len === slowFile.length, `the file with the index last is sent in its full length (${sp.len})`);
+  check(sp.moovAt > 0 && sp.moovAt < 100, `... with the index right at the start (moov at ${sp.moovAt})`);
+  check(sp.ps === 206 && sp.same && sp.pr === `bytes 100-299/${slowFile.length}` && sp.ts === 206 && sp.tr === `bytes ${slowFile.length - 50}-${slowFile.length - 1}/${slowFile.length}` && sp.bs === 416, "ranges of it are answered correctly (206, suffix range, 416)");
 
   // playing
   await page.goto(`${base}/images/${ids[names[0]]}`);
@@ -89,6 +101,13 @@ try {
   await page.locator('button[title^="Play"], button[title^="Pause"]').first().click();
   await page.waitForFunction(() => { const v = document.querySelector('video[data-testid="direct-video"]'); return v && v.style.visibility === "hidden" && v.ended; }, null, { timeout: 15000 });
   check((await pos()) === 600, `at the end the video hands over to the last frame (${await pos()} / 600)`);
+  // the one with the index last plays as well
+  await page.goto(`${base}/images/${ids[names[1]]}`);
+  await page.waitForSelector(".openseadragon-container canvas");
+  await page.waitForTimeout(1500);
+  await page.locator('button[title^="Play"], button[title^="Pause"]').first().click();
+  await page.waitForFunction(() => { const v = document.querySelector('video[data-testid="direct-video"]'); return v && v.style.visibility === "visible" && !v.paused && v.currentTime > 0.5; }, null, { timeout: 10000 });
+  check(true, "a movie with the index last plays through the video element");
   // an AVI keeps the old way: no video element
   await page.goto(`${base}/images/${ids[names[2]]}`);
   await page.waitForSelector(".openseadragon-container canvas");
