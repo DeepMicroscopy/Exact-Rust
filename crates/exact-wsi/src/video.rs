@@ -175,12 +175,17 @@ impl Video {
         (((pts - self.start_pts) as f64) * self.time_base * self.fps).round() as i64
     }
 
-    /// Next decoded frame as RGBA with its index.
-    fn next_frame(&self, d: &mut Decoder) -> Result<Option<(i64, RgbaImage)>> {
+    /// Next decoded frame with its index; as RGBA only from a few frames before `want` on (the colour conversion is a good part of the
+    /// cost, and the frames between the key frame and the wanted one are not needed).
+    fn next_frame(&self, d: &mut Decoder, want: i64) -> Result<Option<(i64, Option<RgbaImage>)>> {
         let mut raw = ff::frame::Video::empty();
         loop {
             if d.decoder.receive_frame(&mut raw).is_ok() {
                 let pts = raw.timestamp().or(raw.pts()).unwrap_or(0);
+                let idx = self.index_of(pts);
+                if idx + 3 < want {
+                    return Ok(Some((idx, None)));
+                }
                 let mut out = ff::frame::Video::empty();
                 d.scaler.run(&raw, &mut out).map_err(ferr)?;
                 let (w, h, stride) = (out.width() as usize, out.height() as usize, out.stride(0));
@@ -191,7 +196,7 @@ impl Video {
                 }
                 let img = RgbaImage::from_raw(w as u32, h as u32, buf)
                     .ok_or_else(|| WsiError("bad frame".into()))?;
-                return Ok(Some((self.index_of(pts), img)));
+                return Ok(Some((idx, Some(img))));
             }
             if d.eof {
                 return Ok(None);
@@ -216,6 +221,10 @@ impl Video {
             return Ok(f);
         }
         let mut guard = self.dec.lock().unwrap_or_else(|e| e.into_inner());
+        // the tiles of one frame come in a crowd: whoever waited for the decoder finds the frame done by the one before
+        if let Some(f) = self.cache.get(&(target as u32)) {
+            return Ok(f);
+        }
         if guard.is_none() {
             *guard = Some(self.start()?);
         }
@@ -231,13 +240,15 @@ impl Video {
             d.eof = false;
         }
         loop {
-            match self.next_frame(d)? {
+            match self.next_frame(d, target)? {
                 Some((idx, img)) => {
                     d.last = Some(idx);
-                    let img = std::sync::Arc::new(img);
-                    self.cache.insert(idx.max(0) as u32, img.clone());
-                    if idx >= target {
-                        return Ok(img);
+                    if let Some(img) = img {
+                        let img = std::sync::Arc::new(img);
+                        self.cache.insert(idx.max(0) as u32, img.clone());
+                        if idx >= target {
+                            return Ok(img);
+                        }
                     }
                 }
                 None => {
