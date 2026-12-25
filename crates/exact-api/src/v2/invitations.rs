@@ -6,7 +6,7 @@
 
 use super::switch_session;
 use crate::{
-    auth::{authenticate, require_user, Principal},
+    auth::{authenticate, refuse_token, require_user, Principal},
     error::{ApiError, ApiResult},
     AppState,
 };
@@ -88,7 +88,9 @@ async fn create(
     headers: HeaderMap,
     Json(b): Json<CreateBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let p = require_user(authenticate(&s, &headers, &Method::POST).await?)?;
+    let p = refuse_token(require_user(
+        authenticate(&s, &headers, &Method::POST).await?,
+    )?)?;
     let mut team_ids = b.team_ids.clone();
     team_ids.sort_unstable();
     team_ids.dedup();
@@ -133,7 +135,9 @@ async fn reset_link(
     Path(id): Path<i64>,
     body: Option<Json<ResetBody>>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let p = require_user(authenticate(&s, &headers, &Method::POST).await?)?;
+    let p = refuse_token(require_user(
+        authenticate(&s, &headers, &Method::POST).await?,
+    )?)?;
     if !is_site_admin(&s, &p).await? {
         return Err(ApiError::auth_failed("Site admin permission required."));
     }

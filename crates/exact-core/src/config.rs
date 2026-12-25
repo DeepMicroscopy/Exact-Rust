@@ -71,7 +71,7 @@ impl Config {
         })
     }
 
-    /// Database URL without logging the password.
+    /// The database URL, with the password in it: hand it to the pool, never log it.
     pub fn database_url(&self) -> String {
         format!(
             "postgres://{}:{}@{}:{}/{}",

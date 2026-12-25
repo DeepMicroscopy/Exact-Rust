@@ -157,6 +157,19 @@ async fn session_user(s: &AppState, headers: &HeaderMap, method: &Method) -> Api
             "Managing passkeys requires an interactive session.",
         ));
     }
+    // an administrator who impersonates an account must not leave a lasting credential behind in it
+    if matches!(
+        p.kind,
+        AuthKind::Session {
+            impersonator: Some(_),
+            ..
+        }
+    ) {
+        return Err(ApiError::detail(
+            StatusCode::FORBIDDEN,
+            "Passkeys cannot be managed while impersonating.",
+        ));
+    }
     Ok(p)
 }
 

@@ -65,6 +65,15 @@ pub fn allows(scopes: &[String], method: &Method, path: &str) -> bool {
     needed(method, path).is_some_and(|n| scopes.iter().any(|s| s == n))
 }
 
+/// The bearer token of an `Authorization` header, split exactly as `auth::identify` splits it (on any whitespace). Both must agree:
+/// a header the authentication accepts but this does not recognise (`Bearer<TAB>pat_...`) would skip the scope check.
+pub(crate) fn bearer_token(value: &str) -> Option<&str> {
+    let mut parts = value.split_whitespace();
+    let kind = parts.next()?;
+    let token = parts.next()?;
+    kind.eq_ignore_ascii_case("bearer").then_some(token)
+}
+
 /// Middleware: a request with a limited token that goes beyond its scopes is refused (403) before anything runs. Requests without a
 /// token, with an unlimited one, with one that does not check out (the authentication answers those), and every read pass.
 pub async fn enforce(State(s): State<AppState>, req: Request, next: Next) -> Response {
@@ -75,22 +84,26 @@ pub async fn enforce(State(s): State<AppState>, req: Request, next: Next) -> Res
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            let (kind, t) = v.split_once(' ')?;
-            kind.eq_ignore_ascii_case("bearer")
-                .then(|| t.trim().to_string())
-        });
+        .and_then(bearer_token)
+        .map(str::to_string);
     let Some(prefix) = token.as_deref().and_then(tokens::pat_prefix) else {
         return next.run(req).await;
     };
-    let rows: Vec<(String, Vec<String>)> = sqlx::query_as(
+    // fail closed: when the scopes cannot be read, a limited token must not slip through as an unlimited one
+    let Ok(rows) = sqlx::query_as::<_, (String, Vec<String>)>(
         "SELECT p.token_hash, sc.scopes FROM users_personalaccesstoken p
          JOIN exact_rust_token_scope sc ON sc.token_id = p.id WHERE p.prefix = $1",
     )
     .bind(prefix)
     .fetch_all(&s.pool)
     .await
-    .unwrap_or_default();
+    else {
+        return ApiError::detail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The limits of this token could not be read. Try again.",
+        )
+        .into_response();
+    };
     let token = token.unwrap_or_default();
     if let Some((_, scopes)) = rows.iter().find(|(h, _)| tokens::token_matches(&token, h)) {
         if !allows(scopes, req.method(), req.uri().path()) {
@@ -107,6 +120,16 @@ pub async fn enforce(State(s): State<AppState>, req: Request, next: Next) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bearer_token_is_found_after_any_whitespace() {
+        assert_eq!(bearer_token("Bearer pat_a.b"), Some("pat_a.b"));
+        assert_eq!(bearer_token("bearer\tpat_a.b"), Some("pat_a.b"));
+        assert_eq!(bearer_token("Bearer   pat_a.b  "), Some("pat_a.b"));
+        assert_eq!(bearer_token("Basic abc"), None);
+        assert_eq!(bearer_token("Bearer"), None);
+        assert_eq!(bearer_token(""), None);
+    }
 
     fn ok(scopes: &[&str], m: Method, p: &str) -> bool {
         allows(

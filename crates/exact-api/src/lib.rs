@@ -113,6 +113,8 @@ pub fn router(state: AppState) -> Router {
         }
         None => r,
     };
+    // `nosniff` everywhere; uploaded files under /media cannot act as pages of this site (see `media::harden`)
+    let r = r.layer(axum::middleware::from_fn(media::harden));
     // downloads (application/zip) stay uncompressed so that clients see Content-Length
     r.layer(CompressionLayer::new().compress_when(
         DefaultPredicate::new().and(NotForContentType::const_new("application/zip")),

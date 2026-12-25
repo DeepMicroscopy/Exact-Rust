@@ -339,6 +339,18 @@ async fn basic_auth(state: &AppState, parts: &[&str]) -> Result<Principal, ApiEr
 }
 
 /// `IsAuthenticated`
+/// The principal, unless it is a personal access token: for the functions that make or take over accounts (users, passwords, invitations
+/// and reset links). A token is made for scripts and can be limited to teams and products; none of those limits would hold here.
+pub fn refuse_token(p: Principal) -> Result<Principal, ApiError> {
+    match p.kind {
+        AuthKind::Token(_) => Err(ApiError::detail(
+            axum::http::StatusCode::FORBIDDEN,
+            "This cannot be done with an access token: sign in or use your password.",
+        )),
+        _ => Ok(p),
+    }
+}
+
 pub fn require_user(p: Option<Principal>) -> Result<Principal, ApiError> {
     p.ok_or_else(ApiError::not_authenticated)
 }

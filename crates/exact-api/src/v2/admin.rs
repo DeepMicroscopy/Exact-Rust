@@ -17,7 +17,7 @@
 //! (names, e-mail, teams, `read_only`), permissions and presets are for superusers.
 
 use crate::{
-    auth::{authenticate, require_user, AuthKind, Principal},
+    auth::{authenticate, refuse_token, require_user, AuthKind, Principal},
     cascade,
     compat::engine::{self, db_err, snake_keys, Ctx},
     error::{ApiError, ApiResult},
@@ -527,7 +527,9 @@ pub async fn user_patch(
     Path(id): Path<i64>,
     body: Bytes,
 ) -> ApiResult<Response> {
-    let p = require_user(authenticate(&s, &headers, &Method::PATCH).await?)?;
+    let p = refuse_token(require_user(
+        authenticate(&s, &headers, &Method::PATCH).await?,
+    )?)?;
     if !p.user.is_staff {
         return Err(forbidden("Staff permission required."));
     }
@@ -720,7 +722,9 @@ pub async fn user_delete(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> ApiResult<Response> {
-    let p = require_user(authenticate(&s, &headers, &Method::DELETE).await?)?;
+    let p = refuse_token(require_user(
+        authenticate(&s, &headers, &Method::DELETE).await?,
+    )?)?;
     site_admin(&s, &p).await?;
     target(
         &s,
@@ -794,7 +798,9 @@ async fn random_password(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> ApiResult<Response> {
-    let p = require_user(authenticate(&s, &headers, &Method::POST).await?)?;
+    let p = refuse_token(require_user(
+        authenticate(&s, &headers, &Method::POST).await?,
+    )?)?;
     site_admin(&s, &p).await?;
     target(
         &s,
@@ -808,6 +814,12 @@ async fn random_password(
     sqlx::query("UPDATE users_user SET password = $2 WHERE id = $1")
         .bind(id)
         .bind(make_password(&password))
+        .execute(&s.pool)
+        .await
+        .map_err(db_err)?;
+    // whoever holds a session of the account (the reason for a forced reset may be a stolen one) is signed out
+    sqlx::query("DELETE FROM exact_rust_session WHERE user_id = $1")
+        .bind(id)
         .execute(&s.pool)
         .await
         .map_err(db_err)?;
@@ -860,7 +872,12 @@ async fn superuser(s: &AppState, headers: &HeaderMap, method: &Method) -> ApiRes
     if !p.user.is_superuser {
         return Err(forbidden("Superuser permission required."));
     }
-    Ok(p)
+    // changing what an account may do is not for a token either
+    if *method == Method::GET {
+        Ok(p)
+    } else {
+        refuse_token(p)
+    }
 }
 
 /// `app.codename` of every permission on offer, with what the interface needs to list them.
@@ -1037,7 +1054,9 @@ async fn user_create(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Response> {
-    let p = require_user(authenticate(&s, &headers, &Method::POST).await?)?;
+    let p = refuse_token(require_user(
+        authenticate(&s, &headers, &Method::POST).await?,
+    )?)?;
     site_admin(&s, &p).await?;
     let d = object(&body)?;
     if (d.contains_key("preset") || d.contains_key("permissions")) && !p.user.is_superuser {

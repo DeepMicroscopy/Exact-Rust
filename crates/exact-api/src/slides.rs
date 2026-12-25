@@ -1548,8 +1548,11 @@ async fn download(
     );
     r.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename={name}"))
-            .map_err(|_| ApiError::not_found("Not found."))?,
+        HeaderValue::from_str(&format!(
+            "attachment; filename=\"{}\"",
+            name.replace(['\\', '"'], "_")
+        ))
+        .map_err(|_| ApiError::not_found("Not found."))?,
     );
     Ok(r)
 }
