@@ -359,10 +359,55 @@ async fn single(
         }
     }
     let dest = t.root.join(name);
-    tokio::fs::copy(tmp, &dest)
-        .await
-        .map_err(|e| (-1, format!("cannot store the file: {e}")))?;
+    store_new(tmp, &dest).await?;
     register(s, p, t, &dest, name, name, checksum).await
+}
+
+/// Copies the staged file to `dest`, which must not exist yet: an upload never replaces a file (not the original of another image
+/// of this set, and not, through a symbolic link, one of another set: copies of an image in other sets are links to it). `create_new`
+/// does not follow links. The file that is made here is the only one this request may remove later.
+async fn store_new(tmp: &FsPath, dest: &FsPath) -> Result<(), (i64, String)> {
+    let mut out = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .await
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err((
+            -1,
+            "A file with this name already exists in the imageset! Rename the file to upload it."
+                .into(),
+        )),
+        Err(e) => return Err((-1, format!("cannot store the file: {e}"))),
+    };
+    let copied = async {
+        let mut src = tokio::fs::File::open(tmp).await?;
+        tokio::io::copy(&mut src, &mut out).await?;
+        out.flush().await
+    }
+    .await;
+    if let Err(e) = copied {
+        drop(out);
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err((-1, format!("cannot store the file: {e}")));
+    }
+    Ok(())
+}
+
+/// What an archive may hold: files (`EXACT_ZIP_MAX_FILES`, default 20000) and unpacked bytes (`EXACT_ZIP_MAX_GB`, default 100).
+fn zip_limits() -> (usize, u64) {
+    let get = |k: &str, d: u64| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(d)
+    };
+    (
+        get("EXACT_ZIP_MAX_FILES", 20_000) as usize,
+        get("EXACT_ZIP_MAX_GB", 100).saturating_mul(1 << 30),
+    )
 }
 
 /// ZIP: unpack, then register each entry (`.mrxs`, `.vms`, `.vsi` in the archive select the files that are images).
@@ -375,36 +420,71 @@ async fn from_zip(
     made: &mut Vec<i64>,
 ) -> Outcome {
     let (tmp, root) = (tmp.to_path_buf(), t.root.clone());
-    let names: Result<Vec<String>, String> = tokio::task::spawn_blocking(move || {
+    let (max_files, max_bytes) = zip_limits();
+    let names: Result<(Vec<String>, usize), String> = tokio::task::spawn_blocking(move || {
+        use std::io::Read;
         let mut z = zip::ZipArchive::new(std::fs::File::open(&tmp).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-        let mut names = vec![];
-        for i in 0..z.len() {
-            let mut e = z.by_index(i).map_err(|e| e.to_string())?;
-            let Some(rel) = e.enclosed_name() else {
-                continue;
-            };
-            let dest = root.join(&rel);
-            if e.is_dir() {
-                std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-                continue;
-            }
-            if let Some(dir) = dest.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
-            std::io::copy(
-                &mut e,
-                &mut std::fs::File::create(&dest).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
-            names.push(rel.to_string_lossy().replace('\\', "/"));
+        if z.len() > max_files {
+            return Err(format!("the archive holds more than {max_files} files"));
         }
-        Ok(names)
+        let (mut names, mut made, mut total, mut present) = (vec![], vec![], 0u64, 0usize);
+        // the files made here are removed again when the archive turns out to be too large or broken
+        let result: Result<(), String> = (|| {
+            for i in 0..z.len() {
+                let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+                let Some(rel) = e.enclosed_name() else {
+                    continue;
+                };
+                let dest = root.join(&rel);
+                if e.is_dir() {
+                    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+                    continue;
+                }
+                if let Some(dir) = dest.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+                // never over a file that is there (or a link to one of another set); `create_new` does not follow links
+                let mut out = match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dest)
+                {
+                    Ok(f) => f,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        present += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                };
+                made.push(dest.clone());
+                // the size in the archive can lie: count what is really written
+                let left = max_bytes.saturating_sub(total);
+                let n = std::io::copy(&mut e.by_ref().take(left + 1), &mut out)
+                    .map_err(|e| e.to_string())?;
+                total += n;
+                if total > max_bytes {
+                    return Err(format!(
+                        "the archive unpacks to more than {} GB",
+                        max_bytes >> 30
+                    ));
+                }
+                names.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            for f in made {
+                let _ = std::fs::remove_file(f);
+            }
+            return Err(e);
+        }
+        Ok((names, present))
     })
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r);
-    let mut names = names.map_err(|e| {
+    let (mut names, present) = names.map_err(|e| {
         (
             -1,
             format!("damaged files in the archive have been skipped! ({e})"),
@@ -416,7 +496,7 @@ async fn from_zip(
         }
     }
     names.sort();
-    let (mut last, mut duplicates, mut failed) = (None, 0, 0);
+    let (mut last, mut duplicates, mut failed) = (None, present, 0);
     for rel in names {
         let path = t.root.join(&rel);
         let name = base_name(&rel);
@@ -615,4 +695,35 @@ async fn register(
     }
     tx.commit().await.map_err(|e| (-1, e.to_string()))?;
     Ok(("image", id))
+}
+
+#[cfg(all(test, unix))]
+mod store_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_upload_never_replaces_a_file_or_writes_through_a_link() {
+        let dir = std::env::temp_dir().join(format!("exact-up-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let (tmp, original) = (dir.join("tmp"), dir.join("a/x.tif"));
+        std::fs::write(&tmp, b"new").unwrap();
+        std::fs::write(&original, b"original").unwrap();
+        // a copy of the image in another set is a link to it
+        let link = dir.join("b/x.tif");
+        std::os::unix::fs::symlink("../a/x.tif", &link).unwrap();
+        assert!(store_new(&tmp, &original).await.is_err());
+        assert!(store_new(&tmp, &link).await.is_err());
+        assert_eq!(std::fs::read(&original).unwrap(), b"original");
+        // a dangling link is not written through either
+        let dangling = dir.join("b/y.tif");
+        std::os::unix::fs::symlink("/nonexistent/y.tif", &dangling).unwrap();
+        assert!(store_new(&tmp, &dangling).await.is_err());
+        assert!(!std::path::Path::new("/nonexistent/y.tif").exists());
+        // a new name is stored
+        assert!(store_new(&tmp, &dir.join("a/z.tif")).await.is_ok());
+        assert_eq!(std::fs::read(dir.join("a/z.tif")).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -19,6 +19,7 @@ pub mod compat;
 pub mod error;
 pub mod errorlog;
 pub mod health;
+pub mod limits;
 pub mod links;
 pub mod media;
 pub mod page;
@@ -96,11 +97,16 @@ pub fn router(state: AppState) -> Router {
         .merge(v2::registration::legacy_routes())
         .merge(v2::routes())
         // request bodies with files (bitmaps, media files) are larger than axum's default 2 MB
-        .layer(axum::extract::DefaultBodyLimit::max(1 << 30))
+        .layer(axum::extract::DefaultBodyLimit::max(256 << 20))
         // limited personal access tokens: refused before anything runs when they go beyond their scopes
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             scope::enforce,
+        ))
+        // requests without credentials may not bring more than a few KB: many handlers read the body before they authenticate
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            limits::anonymous_body,
         ))
         .with_state(state);
     // uploaded files (file fields); public like Django's `/media/`
