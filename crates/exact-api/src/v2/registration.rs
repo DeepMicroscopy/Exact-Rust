@@ -749,6 +749,11 @@ async fn complete(
         }
     }
     if let Some(up) = payload.files.iter().find(|f| f.field == "file") {
+        if !plausible_registration_file(&up.data) {
+            return Err(bad(
+                "The registration file is not a pickle of a registration.",
+            ));
+        }
         let name = format!("{source}_{target}.pickle");
         if let Some((_, Some(old))) = &existing {
             media::remove(&s, old).await;
@@ -1009,7 +1014,25 @@ async fn run_helper(
     }
     let path = s.media_root.join(file);
     use tokio::io::AsyncWriteExt;
-    let mut child = tokio::process::Command::new(python)
+    let mut cmd = tokio::process::Command::new(python);
+    // the helper reads a file a worker made: it gets none of the server's secrets (database password, ...), only what Python and its
+    // libraries need to start
+    cmd.env_clear();
+    for k in [
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "LD_LIBRARY_PATH",
+        "DYLD_FALLBACK_LIBRARY_PATH",
+        "SYSTEMROOT",
+    ] {
+        if let Ok(v) = std::env::var(k) {
+            cmd.env(k, v);
+        }
+    }
+    let mut child = cmd
         .arg("-I")
         .arg(script)
         .arg(command)
@@ -1567,5 +1590,27 @@ mod fit_tests {
             ([2.0, 2.0], [0.0, 0.0])
         ])
         .is_err());
+    }
+}
+
+/// Registration files are pickles (protocol 2 to 5) of a few MB; anything else, or anything huge, is not stored. The helper that reads
+/// them only builds a short list of classes (`helpers/registration_helper.py`), this keeps obvious junk out of the store.
+fn plausible_registration_file(data: &[u8]) -> bool {
+    const MAX: usize = 256 << 20;
+    data.len() <= MAX && data.len() > 2 && data[0] == 0x80 && (2..=5).contains(&data[1])
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::plausible_registration_file;
+
+    #[test]
+    fn only_pickles_of_a_sane_size_are_stored() {
+        assert!(plausible_registration_file(&[0x80, 4, b'N', b'.']));
+        assert!(plausible_registration_file(&[0x80, 2, b'N', b'.']));
+        assert!(!plausible_registration_file(b"not a real pickle"));
+        assert!(!plausible_registration_file(&[0x80, 9, 1, 2]));
+        assert!(!plausible_registration_file(b"cos\nsystem\n"));
+        assert!(!plausible_registration_file(&[]));
     }
 }

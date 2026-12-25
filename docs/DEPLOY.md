@@ -118,8 +118,11 @@ Native: build (`cargo build --release -p exact-server -p exact-cli`, needs libcl
 install && pnpm build`), install the binary and `frontend/dist`, then `deploy/exact-server.service` and `deploy/exact-worker.service`
 (systemd) or the container: `deploy/docker-compose.yml` starts PostgreSQL, the server and the worker (`docker build -f deploy/Dockerfile -t exact-rust .` builds the one image for the server, the worker and `exact-cli`; build it on the target architecture: `slideio` has wheels for Linux x86_64 only, an arm64 build works without CZI/VSI/DICOM and says so; tested: image builds, server starts and serves the UI and API, the worker's Python imports `qt_wsi_reg`).
 Runtime libraries for the native install: libopenslide, libav* (video), and a Python with `slideio` (CZI, VSI, DICOM) and
-`qt-wsi-registration` + `opencv`, `openslide-python` (registration) and an EXACT checkout (`REGISTRATION_EXACT_DIR`: its
-`util.slide_server` reads the slides for registration and its classes are in the stored registration files).
+`qt-wsi-registration` + `opencv`, `openslide-python` (registration) and, for the registration *worker*, an EXACT checkout
+(`REGISTRATION_EXACT_DIR`: its `util.slide_server` reads the slides while registering). The helper the server starts to convert
+points (`helpers/registration_helper.py`) needs neither the checkout nor the server's environment: it reads the stored registration
+file with a restricted unpickler (only numpy arrays, the quad tree classes, `DhrTransform` and `GridTransform`; EXACT's slide objects
+in the tree are replaced by placeholders) and is started with an empty environment (only `PATH`, locale and library paths).
 
 Put an https reverse proxy in front (`deploy/Caddyfile.example`), and **restrict access** (VPN, IP allow-list or basic auth)
 until login rate limiting exists. Mail is not configured: users get in through invitations; password reset by mail is not ported.

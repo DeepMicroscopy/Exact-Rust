@@ -4,9 +4,14 @@
     registration_helper.py grid <pickle file> <width> <height> [--invert]
                                                         prints the registration as a grid (see `grid`), for the viewer
 
-Needs `qt-wsi-registration` in the Python it runs with (REGISTRATION_PYTHON) and REGISTRATION_EXACT_DIR in the server's environment.
+Needs `qt-wsi-registration` in the Python it runs with (REGISTRATION_PYTHON).
 The server starts it only for registrations that have a pickle (`images_imageregistration.file`); registrations that
 have just a matrix are converted by the server itself.
+
+The pickle is written by a registration worker, so it is not trusted: it is read with an unpickler that only builds the few classes
+such a file contains (numpy arrays, the quad tree and its small helper classes, DhrTransform, GridTransform). Anything else
+(`os.system`, `builtins.eval`, ...) is refused. EXACT's slide objects in the quad tree are replaced by a placeholder that does not
+open anything: converting points never reads the slides.
 """
 import json
 import os
@@ -15,10 +20,48 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # `python -I` does not: dhr_transform is unpickled from here
 
-# the pickled tree holds EXACT's slide objects (`util.slide_server`, ...): they unpickle only with EXACT's code on the path
-# (`python -I` ignores PYTHONPATH, hence REGISTRATION_EXACT_DIR: the `exact` folder of an EXACT checkout)
-if os.environ.get("REGISTRATION_EXACT_DIR"):
-    sys.path.insert(0, os.environ["REGISTRATION_EXACT_DIR"])
+
+class _Slide:
+    """Stands in for the slide objects of EXACT (`util.slide_server`, `util.slideio`) inside a quad tree: they would open the file
+    they were made from; converting points does not need them."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+
+# (module, name) -> the class that is built for it; None = the class itself, imported from the module
+_ALLOWED = {
+    ("numpy", "dtype"): None,
+    ("numpy", "ndarray"): None,
+    ("numpy.core.multiarray", "_reconstruct"): None,
+    ("numpy.core.multiarray", "scalar"): None,
+    ("numpy._core.multiarray", "_reconstruct"): None,
+    ("numpy._core.multiarray", "scalar"): None,
+    ("qt_wsi_reg.registration_tree", "NodeOrientation"): None,
+    ("qt_wsi_reg.registration_tree", "Rect"): None,
+    ("qt_wsi_reg.registration_tree", "RotatedRect"): None,
+    ("qt_wsi_reg.registration_tree", "RegistrationQuadTree"): None,
+    ("dhr_transform", "DhrTransform"): None,
+    ("grid_transform", "GridTransform"): None,
+    ("util.slide_server", "OpenSlideWrapper"): _Slide,
+    ("util.slideio", "SlideIOSlide"): _Slide,
+}
+
+
+class SafeUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        key = (module, name)
+        if key not in _ALLOWED:
+            raise pickle.UnpicklingError(f"{module}.{name} is not allowed in a registration file")
+        stand_in = _ALLOWED[key]
+        if stand_in is not None:
+            return stand_in
+        return super().find_class(module, name)
+
+
+def load(path):
+    with open(path, "rb") as f:
+        return SafeUnpickler(f).load()
 
 
 GRID_CELLS = 24  # cells per side of the grid the viewer warps the overlay with
@@ -63,15 +106,13 @@ def grid(qt, width, height, invert):
 
 def main() -> int:
     if len(sys.argv) >= 5 and sys.argv[1] == "grid":
-        with open(sys.argv[2], "rb") as f:
-            qt = pickle.load(f)
+        qt = load(sys.argv[2])
         json.dump(grid(qt, float(sys.argv[3]), float(sys.argv[4]), "--invert" in sys.argv[5:]), sys.stdout)
         return 0
     if len(sys.argv) != 3 or sys.argv[1] != "convert":
         print(__doc__, file=sys.stderr)
         return 2
-    with open(sys.argv[2], "rb") as f:
-        qt = pickle.load(f)
+    qt = load(sys.argv[2])
     points = json.load(sys.stdin)
     boxes = qt.transform_boxes([[x, y, 0, 0] for x, y in points])
     json.dump([[float(b[0]), float(b[1])] for b in boxes], sys.stdout)
