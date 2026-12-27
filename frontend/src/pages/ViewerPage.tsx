@@ -33,7 +33,8 @@ import { ScaleBar } from "../components/ScaleBar";
 import { ZoomSlider } from "../components/ZoomSlider";
 import { zoomFactor } from "../viewer-core/zoomStep";
 import { coverageOf, ZBlender } from "../viewer-core/zBlend";
-import { canStreamFrames, DIRECT_RATE_RANGE, DirectVideo } from "../viewer-core/directVideo";
+import { canStreamFrames, DIRECT_RATE_RANGE, DirectVideo, type StreamPlayer } from "../viewer-core/directVideo";
+import { canLiveVideo, LiveVideo } from "../viewer-core/liveVideo";
 import type { ZRange } from "../viewer-core/zFormat";
 import { RepairBanner } from "../components/RepairBanner";
 import { TimeSlider, ZSlider } from "../components/FrameControls";
@@ -77,6 +78,9 @@ interface Meta {
   frame_rate?: number | null;
   /** a movie the browser can play as it is: streamed from /api/v2/images/{id}/video while it plays */
   video_direct?: boolean;
+  /** a gray time series that the server encodes to H.264 on request (groups of `video_live_gop` frames) */
+  video_live?: boolean;
+  video_live_gop?: number;
   z_range?: ZRange | null;
   planes: { plane: number; name: string; frames: number; frame_descriptors: string[] }[] | null;
 }
@@ -146,7 +150,7 @@ export function ViewerPage() {
   const layerRef = useRef<AnnotationLayer | null>(null);
   const resultLayerRef = useRef<PluginResultLayer | null>(null);
   const blenderRef = useRef<ZBlender | null>(null);
-  const directRef = useRef<DirectVideo | null>(null);
+  const directRef = useRef<StreamPlayer | null>(null);
   /** the frame a paused movie is waiting for: the video over the image goes when the tiles show exactly that frame */
   const handOver = useRef<number | null>(null);
   const [pos, setPosState] = useState(0); // (fractional) frame position
@@ -731,17 +735,20 @@ export function ViewerPage() {
   // a movie the browser can play as it is is streamed through a <video> over the image; anything else is read frame by frame
   const planeW = planeDims?.w ?? 0;
   const planeH = planeDims?.h ?? 0;
-  const videoDirect = !!meta.data?.video_direct && canStreamFrames() && !!nativeFps && !!planeDims;
+  const videoLive = !!meta.data?.video_live && canLiveVideo();
+  const videoDirect = ((!!meta.data?.video_direct && canStreamFrames()) || videoLive) && !!nativeFps && !!planeDims;
   const rate = nativeFps ? fps / nativeFps : 1;
   const rateOk = rate >= DIRECT_RATE_RANGE[0] && rate <= DIRECT_RATE_RANGE[1];
+  const metaGop = useRef(24);
+  metaGop.current = meta.data?.video_live_gop ?? 24;
   const [directFailed, setDirectFailed] = useState(false);
   useEffect(() => setDirectFailed(false), [id]);
   const streaming = videoDirect && rateOk && !directFailed;
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || !videoDirect || !planeW || !planeH || !nativeFps) return;
-    const dv = new DirectVideo(viewer, `/api/v2/images/${id}/video`, { w: planeW, h: planeH }, nativeFps, frames, {
-      onFrame: (f) => {
+    const handlers = {
+      onFrame: (f: number) => {
         posRef.current = f;
         setPosState(f);
       },
@@ -750,13 +757,16 @@ export function ViewerPage() {
         setDirectFailed(true);
         setPlaying(false);
       },
-    });
+    };
+    const dv: StreamPlayer = videoLive
+      ? new LiveVideo(viewer, `/api/v2/images/${id}/video-chunk`, { w: planeW, h: planeH }, nativeFps, frames, metaGop.current, handlers)
+      : new DirectVideo(viewer, `/api/v2/images/${id}/video`, { w: planeW, h: planeH }, nativeFps, frames, handlers);
     directRef.current = dv;
     return () => {
       dv.destroy();
       if (directRef.current === dv) directRef.current = null;
     };
-  }, [id, videoDirect, planeW, planeH, nativeFps, frames]);
+  }, [id, videoDirect, videoLive, planeW, planeH, nativeFps, frames]);
   const rateRef = useRef(rate);
   rateRef.current = rate;
   useEffect(() => {

@@ -21,7 +21,7 @@ The server decides by **content** (magic numbers) and extension, never by extens
 | **DICOM** | whole-slide and compressed images through slideio; **uncompressed volumes** natively | slideio / own reader | pyramid, or **three-plane view** for CT, MR, PET, NM volumes |
 | **NIfTI** | `.nii`, `.nii.gz` | own reader (inflated copies are cached) | **three-plane view**, 3D render |
 | **Movies** | MP4, AVI | ffmpeg (libav*) | frame slider, play button |
-| **Cellvizio** | MKT | own reader | frames |
+| **Cellvizio** | MKT | own reader | frames; playing is live H.264 (below) |
 | **Segmentations** | NRRD label maps, 3D Slicer `.seg.nrrd` | linked to a NIfTI volume, not an image | drawn over the volume's planes |
 | **Documents** | PDF, DOCX, XLSX, DOC, XLS, PPTX, PPT, CSV, TXT, JSON, SQLite | stored as **auxiliary files** of the image set | *Files* dialog, download |
 | **Archives** | ZIP | unpacked into the image set; a `.mrxs`, `.vms` or `.vsi` inside selects the files that are images | |
@@ -81,3 +81,13 @@ A worker reads the file itself. By default it uses OpenSlide, which reads the sc
 ## Adding a format
 
 Implement the `Slide` trait in `crates/exact-wsi/src/` (look at `generic_tiff.rs` for a small reader and `nifti.rs` for a volume), add the detection rule to `formats.rs` before the rule it must win against, and add a test file. Formats that need a heavy foreign library are better behind a helper process like slideio's: the server stays small and a crash in the library cannot take it down.
+
+## Playing a Cellvizio (MKT) recording
+
+An MKT recording is thousands of 16-bit frames, which no browser can play. While you play it, the server encodes the frames (windowed
+as the tiles are) to H.264 in groups of 24 frames, on request, and the browser decodes them itself (WebCodecs) and draws them over the
+image: `GET /api/v2/images/{id}/video-chunk/{k}`. Nothing is stored: a recent group is kept in memory for a moment, and the encoding of
+a group takes a few hundredths of a second, much faster than the recording is played. The picture shown is always the frame the
+slider says (the frame number travels with each picture); a paused frame is the exact frame again, from the tiles. Needs a browser
+with WebCodecs (Chrome, Edge, Safari 16.4, Firefox 130+) and an ffmpeg with libx264 on the server (Debian's has it); otherwise the
+viewer reads frame by frame as before. `scripts/make-test-mkt.py` writes a small test recording, `frontend/e2e/livevideo.mjs` plays it.

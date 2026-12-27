@@ -29,7 +29,31 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|p| p + from)
 }
 
+/// The `k`-th smallest (counted from 0) of values given as a histogram of whole numbers.
+fn kth(counts: &[u32], k: usize) -> f64 {
+    let mut seen = 0usize;
+    for (v, &c) in counts.iter().enumerate() {
+        seen += c as usize;
+        if seen > k {
+            return v as f64;
+        }
+    }
+    (counts.len() - 1) as f64
+}
+
+/// `percentile` of the sorted values, from their histogram (`n` values): the same numbers without sorting.
+fn percentile_hist(counts: &[u32], n: usize, p: f64) -> f64 {
+    if n == 0 {
+        return 0.0;
+    }
+    let pos = p / 100.0 * (n - 1) as f64;
+    let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
+    let (a, b) = (kth(counts, lo), kth(counts, hi));
+    a + (b - a) * (pos - lo as f64)
+}
+
 /// numpy `percentile` (linear interpolation) of an ascending-sorted slice
+#[cfg(test)]
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -157,15 +181,17 @@ impl Mkt {
         } else {
             vec![0.0; n]
         };
-        let mut inside: Vec<f64> = vals
-            .iter()
-            .zip(&self.mask)
-            .filter(|(_, m)| **m)
-            .map(|(v, _)| *v)
-            .collect();
-        inside.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let cmin = percentile(&inside, 0.5);
-        let cmax = percentile(&inside, 99.5).min(5000.0);
+        // the values are whole numbers 0..=32767: a histogram of those inside the field of view gives the percentiles without sorting
+        let mut counts = vec![0u32; 32768];
+        let mut inside = 0usize;
+        for (v, m) in vals.iter().zip(&self.mask) {
+            if *m {
+                counts[*v as usize] += 1;
+                inside += 1;
+            }
+        }
+        let cmin = percentile_hist(&counts, inside, 0.5);
+        let cmax = percentile_hist(&counts, inside, 99.5).min(5000.0);
         let dyn_range = cmax - cmin;
         let out: Vec<u8> = vals
             .iter()
@@ -216,6 +242,12 @@ impl Slide for Mkt {
     fn frame_labels(&self) -> Vec<String> {
         self.frame_descriptors()
     }
+    fn live_gray(&self) -> bool {
+        self.fps > 0.0
+    }
+    fn gray_frame(&self, frame: u32) -> Result<(u32, u32, Arc<Vec<u8>>)> {
+        Ok((self.width as u32, self.height as u32, self.frame_u8(frame)?))
+    }
     fn read_region(
         &self,
         x: i64,
@@ -234,5 +266,99 @@ impl Slide for Mkt {
             *p = image::Rgba([g[i], g[i], g[i], 255]);
         }
         Ok(crop_transparent(&img, x, y, w, h))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Writes a small MKT file: `n` frames of `w` x `h` int16 values (a bright disc that moves along the frames on a gradient),
+    /// the index chunk and the `key=value` lines at the end, as a Cellvizio file has them.
+    pub fn write_test_mkt(path: &std::path::Path, w: usize, h: usize, n: usize, fps: f64) {
+        let chunk = |ctype: u16, size: usize| {
+            let mut c = b"\n<CSTA".to_vec();
+            c.extend([0, 0]);
+            c.extend(ctype.to_be_bytes());
+            c.extend((size as u32).to_be_bytes());
+            c.extend([0, 0]);
+            c
+        };
+        let mut out = Vec::new();
+        let mut entries = Vec::new();
+        for f in 0..n {
+            entries.push((2u32, out.len() as u32));
+            out.extend(chunk(2, w * h * 2));
+            let (cx, cy) = (
+                (w as f64 * (0.2 + 0.6 * f as f64 / n as f64)) as i64,
+                (h / 2) as i64,
+            );
+            for y in 0..h {
+                for x in 0..w {
+                    let d = ((x as i64 - cx).pow(2) + (y as i64 - cy).pow(2)) as f64;
+                    let v = 200.0
+                        + x as f64 * 2.0
+                        + if d < (h as f64 / 6.0).powi(2) {
+                            2500.0
+                        } else {
+                            0.0
+                        };
+                    out.extend((v as i16).to_le_bytes());
+                }
+            }
+        }
+        let mut body = (entries.len() as u32).to_le_bytes().to_vec();
+        for (t, o) in &entries {
+            body.extend(t.to_le_bytes());
+            body.extend(o.to_le_bytes());
+            body.extend(0u32.to_le_bytes());
+        }
+        body.extend(
+            format!("width={w}\nheight={h}\nframerate={fps}\nfovx=240\nfovy=240\n").as_bytes(),
+        );
+        out.extend(chunk(5, body.len()));
+        out.extend(body);
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn histogram_percentiles_equal_the_sorted_ones() {
+        // a pseudo-random series with repeats, several sizes (also tiny)
+        let mut x = 12345u64;
+        for n in [0usize, 1, 2, 7, 100, 1001, 5000] {
+            let mut vals: Vec<f64> = (0..n)
+                .map(|_| {
+                    x = x
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    ((x >> 40) % 4000) as f64
+                })
+                .collect();
+            let mut counts = vec![0u32; 32768];
+            for v in &vals {
+                counts[*v as usize] += 1;
+            }
+            vals.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            for p in [0.5, 25.0, 50.0, 99.5, 100.0] {
+                assert_eq!(
+                    percentile_hist(&counts, n, p),
+                    percentile(&vals, p),
+                    "n={n} p={p}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_test_file_is_read_with_its_frames_and_rate() {
+        let p = std::env::temp_dir().join(format!("exact-test-{}.mkt", std::process::id()));
+        write_test_mkt(&p, 64, 64, 30, 12.0);
+        let m = Mkt::open(p.to_str().unwrap()).unwrap();
+        assert_eq!((m.frame_count(), m.frame_rate()), (30, Some(12.0)));
+        assert!(m.live_gray());
+        let (w, h, g) = m.gray_frame(5).unwrap();
+        assert_eq!((w, h, g.len()), (64, 64, 64 * 64));
+        assert_ne!(*g, *m.gray_frame(25).unwrap().2, "the disc has moved");
+        let _ = std::fs::remove_file(p);
     }
 }

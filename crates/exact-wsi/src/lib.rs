@@ -9,6 +9,8 @@ pub mod faststart;
 pub mod formats;
 pub mod generator;
 pub mod generic_tiff;
+#[cfg(feature = "video")]
+pub mod live;
 pub mod mkt;
 pub mod ndpi;
 pub mod nifti;
@@ -22,6 +24,59 @@ pub mod tiff;
 pub mod tiff_write;
 #[cfg(feature = "video")]
 pub mod video;
+
+/// Frames per group of the live H.264 of gray time series (see `live`).
+pub const LIVE_GOP: u32 = 24;
+
+/// Whether the viewer can be given this slide as live video: gray frames, and an H.264 encoder in this build.
+pub fn live_available(slide: &dyn Slide) -> bool {
+    #[cfg(feature = "video")]
+    {
+        slide.live_gray() && live::has_encoder()
+    }
+    #[cfg(not(feature = "video"))]
+    {
+        let _ = slide;
+        false
+    }
+}
+
+/// A group of `LIVE_GOP` frames encoded for the browser: the codec string, the coded picture size and the packed access units.
+pub struct LiveGroup {
+    pub codec: String,
+    pub coded: (u32, u32),
+    pub body: Vec<u8>,
+}
+
+/// The `k`-th group (frames `k * LIVE_GOP ..`) of a `live_gray` slide as H.264; `None` past the last frame.
+pub fn live_group(slide: &dyn Slide, k: u32) -> Result<Option<LiveGroup>> {
+    #[cfg(feature = "video")]
+    {
+        let (start, count) = (k.saturating_mul(LIVE_GOP), slide.frame_count());
+        if !slide.live_gray() || start >= count {
+            return Ok(None);
+        }
+        let fps = slide.frame_rate().unwrap_or(0.0);
+        let mut size = (0, 0);
+        let mut frames = Vec::new();
+        for f in start..(start + LIVE_GOP).min(count) {
+            let (w, h, g) = slide.gray_frame(f)?;
+            size = (w, h);
+            frames.push(g);
+        }
+        let g = live::encode_group(size.0, size.1, fps, &frames)?;
+        Ok(Some(LiveGroup {
+            codec: g.codec.clone(),
+            coded: g.coded,
+            body: live::pack(&g),
+        }))
+    }
+    #[cfg(not(feature = "video"))]
+    {
+        let _ = (slide, k);
+        err("this build has no video support")
+    }
+}
 
 /// Can a browser play this file as it is (see `video::browser_playable`)? Always false without the `video` feature.
 pub fn browser_playable(path: &str) -> bool {
@@ -132,6 +187,15 @@ pub trait Slide: Send + Sync {
     /// frame numbers of this reader.
     fn browser_playable(&self) -> bool {
         false
+    }
+    /// A time series of plain 8-bit gray pictures that the server can encode to H.264 on the fly for playback (`live`): `gray_frame`
+    /// then gives the frames, the same pixels the tiles show.
+    fn live_gray(&self) -> bool {
+        false
+    }
+    /// Width, height and the pixels (one byte each, row by row) of a frame of a `live_gray` series.
+    fn gray_frame(&self, _frame: u32) -> Result<(u32, u32, std::sync::Arc<Vec<u8>>)> {
+        err("this format has no gray frames")
     }
     /// One label per frame (`z=1.20 mm`, `3.50 s (42)`, ...); empty if the format has none.
     fn frame_labels(&self) -> Vec<String> {

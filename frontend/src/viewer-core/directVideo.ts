@@ -3,13 +3,25 @@ import OpenSeadragon from "openseadragon";
 /** The speeds a browser plays a video at reliably; outside them the viewer keeps reading frame by frame. */
 export const DIRECT_RATE_RANGE: [number, number] = [0.25, 4];
 
+/** What the viewer needs of a player that draws a playing movie over the image (`DirectVideo`, `LiveVideo`). */
+export interface StreamPlayer {
+  frame: number;
+  readonly playing: boolean;
+  play(frame: number, rate: number): Promise<void>;
+  seek(frame: number): void;
+  pause(): number;
+  hide(): void;
+  setRate(rate: number): void;
+  destroy(): void;
+}
+
 /**
  * A movie file played by the browser's own `<video>` element, lying over the image as an overlay of the viewer: it follows
  * zoom and pan like the image, the annotations are drawn above it. Used while a movie plays; a paused frame is the exact
  * frame of the tile pipeline again. The frame number is the presentation time times the frame rate, as the server's reader
  * counts (the server only offers a file for this when the two agree).
  */
-export class DirectVideo {
+export class DirectVideo implements StreamPlayer {
   private video: HTMLVideoElement;
   private overlayed = false;
   private fps: number;

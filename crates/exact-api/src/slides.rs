@@ -187,6 +187,7 @@ pub fn routes() -> Router<AppState> {
     .route("/api/v2/images/download", get(download_many))
     .route("/api/v2/images/{pk}/metadata", get(metadata))
     .route("/api/v2/images/{pk}/video", get(video_stream))
+    .route("/api/v2/images/{pk}/video-chunk/{k}", get(video_chunk))
     .route(
         "/api/v2/images/{pk}/associated-images/{name}",
         get(associated_image),
@@ -970,6 +971,9 @@ async fn metadata(
             "frame_rate": slide.frame_rate(),
             // a movie the browser can play as it is: the viewer streams `/api/v2/images/{id}/video` instead of reading frame by frame
             "video_direct": slide.browser_playable(),
+            // a gray time series (Cellvizio): the server encodes H.264 groups of `video_live_gop` frames on request (`video-chunk`)
+            "video_live": exact_wsi::live_available(&*slide),
+            "video_live_gop": exact_wsi::LIVE_GOP,
             "z_range": slide.z_positions().and_then(|(z, unit)| Some(json!({"start": z.first()?, "end": z.last()?, "positions": z, "unit": unit}))),
         }))
     })
@@ -1251,6 +1255,81 @@ async fn update_image_cache(
     .map_err(blocking_err)?
     .map_err(slide_err)?;
     Ok(Json(out))
+}
+
+/// One group of frames of a gray time series as live H.264 (`exact_wsi::live`): `GET /api/v2/images/{id}/video-chunk/{k}` holds frames
+/// `k * video_live_gop ..`, packed as the wire format of `live.rs`; the codec and the coded size are in the `x-video-*` headers.
+/// The browser decodes the groups with WebCodecs and draws the frames itself.
+async fn video_chunk(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((pk, k)): Path<(String, u32)>,
+) -> ApiResult<Response> {
+    type Group = Arc<exact_wsi::LiveGroup>;
+    static GROUPS: std::sync::OnceLock<Cache<(String, u64, u32), Option<Group>>> =
+        std::sync::OnceLock::new();
+    let img = viewer_image(&s, &headers, &pk).await?;
+    let path = img.path(&s, 1, 1).to_string_lossy().into_owned();
+    let mtime = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let st = s.slides.clone();
+    let group = tokio::task::spawn_blocking(move || -> exact_wsi::Result<Option<Group>> {
+        let cache = GROUPS.get_or_init(|| {
+            Cache::builder()
+                .weigher(|_, v: &Option<Group>| {
+                    v.as_ref()
+                        .map_or(1, |g| g.body.len().min(u32::MAX as usize) as u32)
+                })
+                .max_capacity(128 << 20)
+                .build()
+        });
+        // concurrent requests for the same group wait for one encoding
+        cache
+            .try_get_with(
+                (path.clone(), mtime, k),
+                || -> exact_wsi::Result<Option<Group>> {
+                    let slide = st.slides.get(&path)?;
+                    Ok(exact_wsi::live_group(&*slide, k)?.map(Arc::new))
+                },
+            )
+            .map_err(|e| exact_wsi::WsiError(e.to_string()))
+    })
+    .await
+    .map_err(blocking_err)?
+    .map_err(slide_err)?;
+    let Some(g) = group else {
+        return Err(ApiError::not_found(
+            "This file has no such group of frames.",
+        ));
+    };
+    let mut res = Response::new(axum::body::Body::from(g.body.clone()));
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(
+        header::CONTENT_ENCODING,
+        header::HeaderValue::from_static("identity"),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, max-age=3600"),
+    );
+    for (name, value) in [
+        ("x-video-codec", g.codec.clone()),
+        ("x-video-coded-width", g.coded.0.to_string()),
+        ("x-video-coded-height", g.coded.1.to_string()),
+    ] {
+        if let Ok(v) = header::HeaderValue::from_str(&value) {
+            h.insert(header::HeaderName::from_static(name), v);
+        }
+    }
+    Ok(res)
 }
 
 /// The movie file itself with `Range` support, for the `<video>` element of the viewer; only for files a browser can play as they are
