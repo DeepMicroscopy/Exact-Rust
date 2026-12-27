@@ -28,6 +28,10 @@ if [ "$1" = "exact-server" ]; then
   if [ "${EXACT_AUTO_MIGRATE:-1}" != "0" ]; then
     exact-cli migrate --confirm-db "$SQL_DATABASE"
   fi
+  if [ "${SQL_PASSWORD:-}" = "change-me" ]; then
+    echo "exact-server: SQL_PASSWORD is still the example value change-me: set a password of your own in the env file." >&2
+    exit 1
+  fi
   # The first account of a new installation (EXACT_ADMIN_USER / EXACT_ADMIN_PASSWORD in the env file); nothing happens once any
   # superuser exists, so an imported EXACT database and every later start are left alone.
   if [ -n "${EXACT_ADMIN_USER:-}" ]; then

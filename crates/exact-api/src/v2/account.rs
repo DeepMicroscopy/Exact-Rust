@@ -146,7 +146,9 @@ async fn set_password(
     // whoever else holds a session of the account (a lost laptop) is signed out; this browser stays signed in
     sqlx::query("DELETE FROM exact_rust_session WHERE user_id = $1 AND key <> $2")
         .bind(p.user.id)
-        .bind(session_key(&headers).unwrap_or(""))
+        .bind(exact_db::sessions::stored_key(
+            session_key(&headers).unwrap_or(""),
+        ))
         .execute(&s.pool)
         .await
         .map_err(db_err)?;

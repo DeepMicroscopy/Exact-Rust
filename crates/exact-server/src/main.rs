@@ -30,6 +30,17 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
         .with_context(|| format!("binding {}", cfg.listen))?;
+    let local = cfg.listen.starts_with("127.")
+        || cfg.listen.starts_with("localhost")
+        || cfg.listen.starts_with("[::1]");
+    if !local && !cfg.cookie_secure {
+        tracing::warn!("EXACT_COOKIE_SECURE is off while the server listens on {}: behind HTTPS set EXACT_COOKIE_SECURE=1", cfg.listen);
+    }
+    if cfg.db_password == "exact" || cfg.db_password == "change-me" {
+        tracing::warn!(
+            "the database password (SQL_PASSWORD) is an example value: set one of your own"
+        );
+    }
     tracing::info!(listen = %cfg.listen, db = %cfg.db_name, "exact-server starting");
     axum::serve(
         listener,

@@ -78,7 +78,7 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
-    command: ["sh", "-c", "python /app/helpers/queue_worker.py --url http://server:8002 --user \"$WORKER_USER\" --password \"$WORKER_PASSWORD\" --exact-dir /opt/exact/exact"]
+    command: ["sh", "-c", "EXACT_USER=\"$WORKER_USER\" EXACT_PASSWORD=\"$WORKER_PASSWORD\" python /app/helpers/queue_worker.py --url http://server:8002 --exact-dir /opt/exact/exact"]
     restart: unless-stopped
   # Automatic segmentation (optional): `docker compose --profile segmentation up -d`. It reads no image files (the voxels come over HTTP),
   # so it has no image mount. Account and env: SEGMENT_WORKER_USER / SEGMENT_WORKER_PASSWORD in exact.env (see docs/administration.md).
@@ -89,7 +89,7 @@ services:
     depends_on: [server]
     healthcheck: { disable: true }
     env_file: exact.env
-    command: ["sh", "-c", "python /app/helpers/segment_worker.py --url http://server:8002 --user \"$SEGMENT_WORKER_USER\" --password \"$SEGMENT_WORKER_PASSWORD\""]
+    command: ["sh", "-c", "EXACT_USER=\"$SEGMENT_WORKER_USER\" EXACT_PASSWORD=\"$SEGMENT_WORKER_PASSWORD\" python /app/helpers/segment_worker.py --url http://server:8002"]
     restart: unless-stopped
 volumes:
   pgdata:

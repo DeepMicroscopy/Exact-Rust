@@ -77,6 +77,16 @@ pub async fn migrate(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
+/// What the table stores for a session key: its SHA-256, so a copy of the table (a backup, an injection that reads it) holds no
+/// cookie that could be used.
+pub fn stored_key(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(key.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 pub async fn create(
     pool: &PgPool,
     key: &str,
@@ -86,7 +96,7 @@ pub async fn create(
     expires_at: DateTime<Utc>,
 ) -> Result<()> {
     sqlx::query("INSERT INTO exact_rust_session (key, csrf, user_id, impersonator_id, expires_at) VALUES ($1, $2, $3, $4, $5)")
-        .bind(key)
+        .bind(stored_key(key))
         .bind(csrf)
         .bind(user_id)
         .bind(impersonator_id)
@@ -107,7 +117,7 @@ pub struct SessionRow {
 /// A valid, unexpired session.
 pub async fn lookup(pool: &PgPool, key: &str) -> Result<Option<SessionRow>> {
     sqlx::query_as("SELECT user_id, csrf, impersonator_id FROM exact_rust_session WHERE key = $1 AND expires_at > now()")
-        .bind(key)
+        .bind(stored_key(key))
         .fetch_optional(pool)
         .await
         .map_err(internal)
@@ -115,7 +125,7 @@ pub async fn lookup(pool: &PgPool, key: &str) -> Result<Option<SessionRow>> {
 
 pub async fn delete(pool: &PgPool, key: &str) -> Result<()> {
     sqlx::query("DELETE FROM exact_rust_session WHERE key = $1")
-        .bind(key)
+        .bind(stored_key(key))
         .execute(pool)
         .await
         .map_err(internal)?;

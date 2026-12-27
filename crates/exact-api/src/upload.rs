@@ -282,9 +282,10 @@ async fn stage(field: &mut Field<'_>, dir: &FsPath, name: String) -> ApiResult<S
     drop(file);
     if let Err(e) = streamed {
         let _ = tokio::fs::remove_file(&tmp).await;
+        tracing::warn!("upload failed: {e}");
         return Err(ApiError::detail(
             StatusCode::BAD_REQUEST,
-            format!("upload failed: {e}"),
+            "upload failed (the connection broke or the disk is full)",
         ));
     }
     Ok(Staged {
@@ -319,8 +320,10 @@ async fn process(s: &AppState, p: &Principal, t: &Target, f: Staged) -> (Value, 
     (entry, made)
 }
 
+/// The detail (it can name server paths) goes to the log, the client gets the step that failed.
 fn io_err(what: &str, e: std::io::Error) -> ApiError {
-    ApiError::detail(StatusCode::INTERNAL_SERVER_ERROR, format!("{what}: {e}"))
+    tracing::warn!("{what}: {e}");
+    ApiError::detail(StatusCode::INTERNAL_SERVER_ERROR, what.to_string())
 }
 
 type Outcome = Result<(&'static str, i64), (i64, String)>;

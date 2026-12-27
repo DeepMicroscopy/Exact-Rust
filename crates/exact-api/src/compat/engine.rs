@@ -719,9 +719,19 @@ fn file_url(ctx: &Ctx<'_>, v: &Value) -> Value {
                 .remove(b'-')
                 .remove(b'_')
                 .remove(b'.');
+            // `EXACT_PUBLIC_URL` (e.g. https://exact.example.org) names the site; without it the Host header of the request does
+            static PUBLIC: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+            let public = PUBLIC.get_or_init(|| {
+                std::env::var("EXACT_PUBLIC_URL")
+                    .ok()
+                    .map(|u| u.trim().trim_end_matches('/').to_string())
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            });
+            let base = public
+                .clone()
+                .unwrap_or_else(|| format!("http://{}", ctx.host));
             Value::String(format!(
-                "http://{}/media/{}",
-                ctx.host,
+                "{base}/media/{}",
                 percent_encoding::utf8_percent_encode(name, SAFE)
             ))
         }

@@ -378,10 +378,14 @@ async fn create_set(s: &AppState, p: &Principal, n: NewSet) -> ApiResult<i64> {
         ));
     }
     if let Some(t) = n.main_annotation_type {
+        // an existing type of a product of one of the caller's teams (or without a product); administrators may use any
         let ok: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM annotations_annotationtype WHERE id = $1)",
+            "SELECT EXISTS (SELECT 1 FROM annotations_annotationtype t WHERE t.id = $1 AND ($3 OR t.product_id IS NULL OR t.product_id IN \
+             (SELECT pr.id FROM administration_product pr WHERE pr.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $2))))",
         )
         .bind(t)
+        .bind(p.user.id)
+        .bind(p.user.is_superuser)
         .fetch_one(&s.pool)
         .await
         .map_err(db_err)?;
@@ -420,15 +424,24 @@ async fn create_set(s: &AppState, p: &Principal, n: NewSet) -> ApiResult<i64> {
         .await
         .map_err(db_err)?;
     for product in &n.products {
-        sqlx::query(
+        let added = sqlx::query(
             "INSERT INTO administration_product_imagesets (product_id, imageset_id) \
-             SELECT id, $2 FROM administration_product WHERE id = $1",
+             SELECT id, $2 FROM administration_product WHERE id = $1 AND ($4 OR team_id IN \
+             (SELECT team_id FROM users_teammembership WHERE user_id = $3))",
         )
         .bind(product)
         .bind(id)
+        .bind(p.user.id)
+        .bind(p.user.is_superuser)
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
+        if added.rows_affected() == 0 {
+            return Err(field_err(
+                "products",
+                "A product does not exist or is not one of your teams'.",
+            ));
+        }
     }
     tx.commit().await.map_err(db_err)?;
     let dir = s.slides.root().join(&folder);
@@ -441,7 +454,7 @@ async fn create_set(s: &AppState, p: &Principal, n: NewSet) -> ApiResult<i64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).await;
+        let _ = tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).await;
     }
     Ok(id)
 }

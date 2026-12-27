@@ -67,7 +67,7 @@ services:
       IMAGE_PATH: /data/images
     volumes:
       - ${IMAGE_PATH:-images}:/data/images:ro
-    command: ["sh", "-c", "python /app/helpers/queue_worker.py --url http://server:8002 --user \"$$WORKER_USER\" --password \"$$WORKER_PASSWORD\" --exact-dir /opt/exact/exact"]
+    command: ["sh", "-c", "EXACT_USER=\"$$WORKER_USER\" EXACT_PASSWORD=\"$$WORKER_PASSWORD\" python /app/helpers/queue_worker.py --url http://server:8002 --exact-dir /opt/exact/exact"]
     restart: unless-stopped
 
 volumes:
