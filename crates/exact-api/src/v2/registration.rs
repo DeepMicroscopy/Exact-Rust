@@ -483,7 +483,7 @@ async fn worker_principal(
 /// `{"worker": "name"}`: the oldest queued job (or one whose lease ran out) is marked running for the worker. 200 with the
 /// job, the file paths of both images on the server and the parameters, or 204.
 async fn claim(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    worker_principal(&s, &headers, &Method::POST).await?;
+    let p = worker_principal(&s, &headers, &Method::POST).await?;
     let d = parse_object(&body)?;
     let worker = d
         .get("worker")
@@ -491,19 +491,27 @@ async fn claim(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Ap
         .filter(|w| !w.is_empty() && w.chars().count() <= 200)
         .ok_or_else(|| field_err("worker", "A name of 1 to 200 characters is required."))?;
     crate::v2::jobs::seen(worker, &["registration"], &[]);
-    Ok(match claim_one(&s, worker, None).await? {
+    Ok(match claim_one(&s, &p, worker, None).await? {
         Some(job) => Json(job).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
 }
 
-/// Marks the oldest waiting registration job as running for `worker`; the job as the worker needs it, or none. `plugins`
-/// are the registration plugins the worker serves (none given: any).
+/// The images of image sets in teams the account is a member of (and, for a token, in its teams and products): what a worker may
+/// register. `$3` is the account, `$4` the teams of the token, `$5` its products.
+const VISIBLE_IMAGES: &str = "(SELECT i.id FROM images_image i JOIN images_imageset st ON st.id = i.image_set_id \
+     WHERE st.team_id IN (SELECT team_id FROM users_teammembership WHERE user_id = $3 AND ($4::bigint[] IS NULL OR team_id = ANY($4))) \
+     AND ($5::bigint[] IS NULL OR EXISTS (SELECT 1 FROM administration_product_imagesets pi WHERE pi.imageset_id = st.id AND pi.product_id = ANY($5))))";
+
+/// Marks the oldest waiting registration job of the caller's teams as running for `worker`; the job as the worker needs it, or none.
+/// `plugins` are the registration plugins the worker serves (none given: any).
 pub(crate) async fn claim_one(
     s: &AppState,
+    p: &Principal,
     worker: &str,
     plugins: Option<&[i64]>,
 ) -> ApiResult<Option<Value>> {
+    let viewer = p.viewer();
     let row = sqlx::query(&format!(
         "UPDATE processing_pluginjob SET attached_worker = $1, updated_time = now(), error_message = NULL, error_detail = NULL \
          WHERE id = ( \
@@ -513,6 +521,7 @@ pub(crate) async fn claim_one(
            WHERE q.error_message IS NULL AND q.processing_complete < 100 \
              AND (q.attached_worker IS NULL OR q.attached_worker = '' OR q.updated_time < now() - interval '{LEASE}') \
              AND ($2::bigint[] IS NULL OR q.plugin_id = ANY($2)) \
+             AND q.image_id IN {VISIBLE_IMAGES} AND t.image_id IN {VISIBLE_IMAGES} \
            ORDER BY q.created_time, q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED) \
          RETURNING id::bigint, image_id::bigint, \
            (SELECT t.image_id::bigint FROM processing_pluginjobimage t WHERE t.job_id = processing_pluginjob.id AND t.position = 1), \
@@ -520,6 +529,9 @@ pub(crate) async fn claim_one(
     ))
     .bind(worker)
     .bind(plugins)
+    .bind(viewer.id)
+    .bind(viewer.token_teams.as_ref().map(|t| t.to_vec()))
+    .bind(viewer.token_products)
     .fetch_optional(&s.pool)
     .await
     .map_err(db_err)?;
@@ -607,7 +619,12 @@ async fn dhr_registration(
     Ok(row.map(|r| json!({"plugin": "DeeperHistReg", "matrix": r.get::<Value, _>(0), "error": r.get::<Option<f64>, _>(1)})))
 }
 
-async fn owned_running(s: &AppState, id: i64, worker: &str) -> ApiResult<(i64, i64, Value)> {
+async fn owned_running(
+    s: &AppState,
+    p: &Principal,
+    id: i64,
+    worker: &str,
+) -> ApiResult<(i64, i64, Value)> {
     let r = sqlx::query(&job_select(
         "WHERE j.id = $1",
         "j.source, j.target, j.params, j.status, j.worker",
@@ -625,7 +642,24 @@ async fn owned_running(s: &AppState, id: i64, worker: &str) -> ApiResult<(i64, i
             "The job is not running for this worker.",
         ));
     }
-    Ok((r.get(0), r.get(1), r.get(2)))
+    let (source, target): (i64, i64) = (r.get(0), r.get(1));
+    // the job is the account's to finish only for images of its own teams (a worker's name is chosen by the worker)
+    let viewer = p.viewer();
+    let visible: bool = sqlx::query_scalar(&format!(
+        "SELECT $1::bigint IN {VISIBLE_IMAGES} AND $2::bigint IN {VISIBLE_IMAGES}"
+    ))
+    .bind(source)
+    .bind(target)
+    .bind(viewer.id)
+    .bind(viewer.token_teams.as_ref().map(|t| t.to_vec()))
+    .bind(viewer.token_products)
+    .fetch_one(&s.pool)
+    .await
+    .map_err(db_err)?;
+    if !visible {
+        return Err(ApiError::not_found("Not found."));
+    }
+    Ok((source, target, r.get(2)))
 }
 
 /// `{"worker", "error"}`
@@ -635,10 +669,10 @@ async fn fail(
     Path(id): Path<i64>,
     body: Bytes,
 ) -> ApiResult<Response> {
-    worker_principal(&s, &headers, &Method::POST).await?;
+    let p = worker_principal(&s, &headers, &Method::POST).await?;
     let d = parse_object(&body)?;
     let worker = d.get("worker").and_then(Value::as_str).unwrap_or("");
-    owned_running(&s, id, worker).await?;
+    owned_running(&s, &p, id, worker).await?;
     let error: String = d
         .get("error")
         .and_then(Value::as_str)
@@ -690,7 +724,7 @@ async fn complete(
         })
     };
     let worker = d.get("worker").and_then(Value::as_str).unwrap_or("");
-    let (source, target, params) = owned_running(&s, id, worker).await?;
+    let (source, target, params) = owned_running(&s, &p, id, worker).await?;
     let matrix = as_json("transformation_matrix")
         .filter(matrix_ok)
         .ok_or_else(|| {

@@ -18,6 +18,7 @@ pub mod cascade;
 pub mod compat;
 pub mod error;
 pub mod errorlog;
+pub mod guard;
 pub mod health;
 pub mod limits;
 pub mod links;
@@ -39,6 +40,8 @@ pub struct AppState {
     pub fido_rp_id: String,
     pub fido_rp_name: String,
     pub auth_cache: auth::AuthCache,
+    /// Failed password sign-ins per client (see `guard`).
+    pub login_guard: guard::LoginGuard,
     pub slides: slides::SlideState,
     pub static_dir: Option<std::path::PathBuf>,
     pub repairs: repair::Progress,
@@ -65,6 +68,7 @@ impl AppState {
             fido_rp_id: cfg.fido_rp_id.clone(),
             fido_rp_name: cfg.fido_rp_name.clone(),
             auth_cache: auth::AuthCache::new(cfg.auth_cache_seconds),
+            login_guard: Default::default(),
             slides: slides::SlideState::new(cfg.image_path.clone(), cfg.cache_dir.clone()),
             static_dir: cfg.static_dir.clone(),
             repairs: Default::default(),
@@ -121,6 +125,8 @@ pub fn router(state: AppState) -> Router {
     };
     // `nosniff` everywhere; uploaded files under /media cannot act as pages of this site (see `media::harden`)
     let r = r.layer(axum::middleware::from_fn(media::harden));
+    // who is asking (for the limit on failed sign-ins)
+    let r = r.layer(axum::middleware::from_fn(guard::client_ip));
     // downloads (application/zip) stay uncompressed so that clients see Content-Length
     r.layer(CompressionLayer::new().compress_when(
         DefaultPredicate::new().and(NotForContentType::const_new("application/zip")),
@@ -181,6 +187,7 @@ mod tests {
             fido_rp_id: "localhost".into(),
             fido_rp_name: "EXACT".into(),
             auth_cache: auth::AuthCache::new(0),
+            login_guard: Default::default(),
             slides: slides::SlideState::new("./images".into(), "./cache".into()),
             static_dir: None,
             repairs: Default::default(),

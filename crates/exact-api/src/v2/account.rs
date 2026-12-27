@@ -22,10 +22,7 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Utc};
-use exact_auth::{
-    hashers::{make_password, verify_password},
-    policy::validate_password,
-};
+use exact_auth::{hashers::make_password, policy::validate_password};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -125,7 +122,7 @@ async fn set_password(
     Json(b): Json<PasswordBody>,
 ) -> ApiResult<StatusCode> {
     let p = own(&s, &headers, &Method::POST).await?;
-    if !verify_password(&b.current_password, &p.user.password) {
+    if !crate::guard::verify(&b.current_password, &p.user.password).await {
         return Err(field("current_password", "The current password is wrong."));
     }
     let email: String = sqlx::query_scalar("SELECT email FROM users_user WHERE id = $1")

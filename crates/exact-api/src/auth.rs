@@ -5,7 +5,7 @@
 use crate::{error::ApiError, AppState};
 use axum::http::{header, HeaderMap, Method};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use exact_auth::{hashers::verify_password, tokens};
+use exact_auth::tokens;
 use exact_db::users::{self, DbUser};
 use std::collections::BTreeSet;
 
@@ -201,7 +201,7 @@ async fn identify(
     let parts: Vec<&str> = auth.split_whitespace().collect();
     match parts.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("bearer") => return token_auth(state, &parts, method).await.map(Some),
-        Some("basic") => return basic_auth(state, &parts).await.map(Some),
+        Some("basic") => return basic_auth(state, headers, &parts).await.map(Some),
         _ => {}
     }
     if let Some(key) = cookie(headers, SESSION_COOKIE) {
@@ -287,10 +287,14 @@ async fn token_auth(
 }
 
 /// Fixed hash used to equalize timing for unknown usernames (Django also hashes once in that case).
-const DUMMY_HASH: &str =
+pub(crate) const DUMMY_HASH: &str =
     "pbkdf2_sha256$600000$dummysaltdummysalt$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-async fn basic_auth(state: &AppState, parts: &[&str]) -> Result<Principal, ApiError> {
+async fn basic_auth(
+    state: &AppState,
+    headers: &HeaderMap,
+    parts: &[&str],
+) -> Result<Principal, ApiError> {
     match parts.len() {
         1 => {
             return Err(ApiError::auth_failed(
@@ -315,26 +319,44 @@ async fn basic_auth(state: &AppState, parts: &[&str]) -> Result<Principal, ApiEr
     };
     let (username, password) = decoded.split_once(':').unwrap_or((&decoded, ""));
     let user = users::user_by_username(&state.pool, username).await?;
-    let ok = match &user {
-        Some(u) if u.is_active && state.auth_cache.hit(username, password, &u.password) => true,
-        Some(u) => {
-            let ok = u.is_active && verify_password(password, &u.password);
-            if ok {
-                state.auth_cache.remember(username, password, &u.password);
-            }
-            ok
-        }
-        None => {
-            let _ = verify_password(password, DUMMY_HASH);
-            false
-        }
-    };
-    match (ok, user) {
-        (true, Some(user)) => Ok(Principal {
-            user,
+    // answered from memory: no hash, nothing to count
+    if let Some(u) = user
+        .as_ref()
+        .filter(|u| u.is_active && state.auth_cache.hit(username, password, &u.password))
+    {
+        return Ok(Principal {
+            user: u.clone(),
             kind: AuthKind::Basic,
-        }),
-        _ => Err(ApiError::auth_failed("Invalid username/password.")),
+        });
+    }
+    let client = crate::guard::client_of(headers);
+    if let Err(wait) = state.login_guard.check(&client) {
+        return Err(ApiError::detail(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "Too many failed sign-ins. Try again in {} minutes.",
+                wait.div_ceil(60)
+            ),
+        ));
+    }
+    // the same work for every answer (unknown name, inactive account, wrong password)
+    let hash = user.as_ref().map_or(DUMMY_HASH, |u| u.password.as_str());
+    let hash_ok = crate::guard::verify(password, hash).await;
+    match user {
+        Some(user) if hash_ok && user.is_active => {
+            state
+                .auth_cache
+                .remember(username, password, &user.password);
+            state.login_guard.succeeded(&client);
+            Ok(Principal {
+                user,
+                kind: AuthKind::Basic,
+            })
+        }
+        _ => {
+            state.login_guard.failed(&client);
+            Err(ApiError::auth_failed("Invalid username/password."))
+        }
     }
 }
 

@@ -68,6 +68,10 @@ async fn login_begin(State(s): State<AppState>, body: Bytes) -> ApiResult<Json<V
                 .map(|p| json!({"type": "public-key", "id": p.credential_id}))
                 .collect();
         }
+        // a name that does not exist, or has no passkey, is offered one made-up key, so the answer does not tell
+        if allow.is_empty() {
+            allow = vec![json!({"type": "public-key", "id": crate::guard::decoy_credential_id(u)})];
+        }
     }
     let (state, challenge) = (random_token(40), b64u(random_token(32).as_bytes()));
     challenges::create(&s.pool, &state, &challenge, LOGIN, None).await?;

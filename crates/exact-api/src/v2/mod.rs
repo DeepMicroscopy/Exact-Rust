@@ -50,7 +50,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use exact_auth::{hashers::verify_password, tokens};
+use exact_auth::tokens;
 use exact_db::{sessions, users};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -114,21 +114,34 @@ pub(crate) fn user_json(u: &users::DbUser) -> Value {
     json!({"id": u.id, "username": u.username, "is_staff": u.is_staff, "is_superuser": u.is_superuser, "read_only": u.read_only})
 }
 
-async fn login(State(s): State<AppState>, Json(body): Json<Login>) -> ApiResult<Response> {
+async fn login(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Login>,
+) -> ApiResult<Response> {
     let bad = || ApiError::detail(StatusCode::UNAUTHORIZED, "Invalid username/password.");
-    let user = users::user_by_username(&s.pool, &body.username).await?;
-    let ok = user
-        .as_ref()
-        .is_some_and(|u| u.is_active && verify_password(&body.password, &u.password));
-    if user.is_none() {
-        let _ = verify_password(
-            &body.password,
-            "pbkdf2_sha256$600000$dummysaltdummysalt$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        ); // timing
+    let client = crate::guard::client_of(&headers);
+    if let Err(wait) = s.login_guard.check(&client) {
+        return Err(ApiError::detail(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "Too many failed sign-ins. Try again in {} minutes.",
+                wait.div_ceil(60)
+            ),
+        ));
     }
+    let user = users::user_by_username(&s.pool, &body.username).await?;
+    // the same work for every answer (unknown name, inactive account, wrong password): the time says nothing
+    let hash = user
+        .as_ref()
+        .map_or(crate::auth::DUMMY_HASH, |u| u.password.as_str());
+    let hash_ok = crate::guard::verify(&body.password, hash).await;
+    let ok = hash_ok && user.as_ref().is_some_and(|u| u.is_active);
     let Some(user) = user.filter(|_| ok) else {
+        s.login_guard.failed(&client);
         return Err(bad());
     };
+    s.login_guard.succeeded(&client);
     let (key, csrf) = (tokens::random_token(40), tokens::random_token(40));
     sessions::create(
         &s.pool,

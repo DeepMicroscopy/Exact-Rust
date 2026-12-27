@@ -393,7 +393,7 @@ async fn claim_h(
         .to_string();
     for (_, k) in order {
         let job = match k {
-            "registration" => registration::claim_one(&s, &worker, plugins.as_deref()).await?,
+            "registration" => registration::claim_one(&s, &p, &worker, plugins.as_deref()).await?,
             _ => processing::claim_plugin(&s, &p, &host, &worker, plugin).await?,
         };
         if let Some(job) = job {

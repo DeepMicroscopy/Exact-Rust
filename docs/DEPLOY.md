@@ -64,6 +64,8 @@ SQL_DATABASE=exact_beta ... exact-cli migrate --confirm-db exact_beta
 ## 3. Configure
 `cp deploy/exact.env.example exact.env` and fill it in (database, the three folders, `FIDO_SERVER_ID`, the worker account).
 Every name is a Django one (`SQL_*`, `IMAGE_PATH`, `MEDIA_ROOT`, `FIDO_*`, `TIME_ZONE`), so an existing EXACT env file mostly works.
+
+**Sign-in limits.** A client (the address of the connection, or behind the reverse proxy the last `X-Forwarded-For` entry; a peer on a loopback or private address counts as the proxy, `EXACT_TRUST_PROXY=1` makes any peer one) that fails `EXACT_LOGIN_MAX_FAILURES` password sign-ins (default 20) within `EXACT_LOGIN_WINDOW_SECONDS` (600) gets 429 until the window is over, for the sign-in and for Basic authentication; a successful sign-in resets the count. The proxy must set `X-Forwarded-For` (Caddy does; make sure it replaces what a client sends). Requests without any credential the server knows are cut off at 1 MiB, all others at 256 MiB; uploaded ZIP files may hold `EXACT_ZIP_MAX_FILES` files (20000) and unpack to `EXACT_ZIP_MAX_GB` GB (100).
 Keep the file private (mode 600).
 
 ## 4. Look at the data before anybody logs in
