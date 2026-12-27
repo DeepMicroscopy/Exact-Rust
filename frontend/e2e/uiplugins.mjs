@@ -96,6 +96,16 @@ try {
   const head = await page.evaluate(async (u) => { const r = await fetch(u); return { csp: r.headers.get("content-security-policy"), status: r.status }; }, frameUrl);
   check(head.status === 200 && /connect-src 'none'/.test(head.csp) && /^sandbox allow-scripts;/.test(head.csp), "the frame page has a CSP with sandbox and no connect-src");
 
+  // the administration: the code of an uploaded plugin can be read and downloaded
+  await page.goto(`${base}/admin`);
+  await page.waitForSelector(`[data-testid="plugin-code-${arrow.key}"]`);
+  await page.click(`[data-testid="plugin-code-${arrow.key}"]`);
+  await page.waitForFunction(() => /Scene3D/.test(document.querySelector('[data-testid="plugin-code"]')?.textContent ?? ""));
+  check(true, "the admin can read the code of an uploaded plugin");
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click('[data-testid="plugin-download"]')]);
+  check(dl.suggestedFilename() === "main.js" && readFileSync(await dl.path(), "utf8") === readFileSync(`${root}cle-motion-arrow/main.js`, "utf8"), "and download it, byte for byte");
+  await page.keyboard.press("Escape");
+
   // open the viewer; plugins are listed but not on
   await page.goto(`${base}/images/${img.id}`);
   await page.waitForSelector('[data-testid="plugins-button"]', { timeout: 30000 });

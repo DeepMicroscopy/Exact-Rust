@@ -229,14 +229,135 @@ function TeamPanel({ teamId, name, manage, me, selfId, onGone }: { teamId: numbe
   const pending = (invitations.data ?? []).filter((i) => i.status === "pending" && i.team_ids.includes(teamId));
   return (
     <div className="team-panel">
-      <div className="toolbar">
-        <h3>{name}</h3>
+      <header className="team-head">
+        <div>
+          <h3>{name}</h3>
+          <span className="muted small">
+            {members.data ? `${members.data.length} member${members.data.length === 1 ? "" : "s"}` : "\u00a0"}
+            {members.data && ` · ${members.data.filter((m) => m.is_admin).length} admin${members.data.filter((m) => m.is_admin).length === 1 ? "" : "s"}`}
+          </span>
+        </div>
         <span className="spacer" />
         {manage && (
-          <>
-            <button className="btn" onClick={() => setRenaming(true)}>
-              Rename
+          <button className="btn" onClick={() => setRenaming(true)}>
+            Rename
+          </button>
+        )}
+      </header>
+      {error && <p className="error">{error}</p>}
+
+      <section className="team-section glass" data-testid="team-members">
+        <div className="team-section-head">
+          <div>
+            <h4>Members</h4>
+            <p className="muted small">Team admins manage members, annotation types, studies and the plugins of the team.</p>
+          </div>
+        </div>
+        <div className="team-scroll">
+        <table className="admin-table flush" data-testid="members">
+          <tbody>
+            {(members.data ?? []).map((m) => (
+              <tr key={m.id}>
+                <td>
+                  {m.username}
+                  {!m.is_active && <span className="badge"> inactive</span>}
+                </td>
+                <td>
+                  <label className="check">
+                    <input type="checkbox" checked={m.is_admin} disabled={!manage} onChange={(e) => run(() => api(`/api/v2/teams/${teamId}/members/${m.id}`, { method: "PUT", json: { is_admin: e.target.checked } }))} aria-label={`${m.username} is team admin`} /> team admin
+                  </label>
+                </td>
+                <td className="row-actions">
+                  {(manage || m.id === selfId) && (
+                    <button
+                      className="btn ghost small"
+                      onClick={() => window.confirm(m.id === selfId ? "Leave this team?" : `Remove ${m.username} from the team?`) && run(() => api(`/api/v2/teams/${teamId}/members/${m.id}`, { method: "DELETE" }))}
+                    >
+                      {m.id === selfId ? "Leave" : "Remove"}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+        {manage && (
+          <div className="team-section-foot">
+            <form
+              className="row-inline"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (addWho.trim()) run(async () => { await api(`/api/v2/teams/${teamId}/members`, { method: "POST", json: { user: addWho.trim() } }); setAddWho(""); });
+              }}
+            >
+              <input className="grow" value={addWho} onChange={(e) => setAddWho(e.target.value)} placeholder="Add an existing user: username or e-mail" aria-label="Username or e-mail of an existing user" data-testid="add-by-name" />
+              <button className="btn" type="submit" disabled={!addWho.trim()}>
+                Add to team
+              </button>
+            </form>
+            {me.is_site_admin && addable.length > 0 && (
+              <div className="row-inline">
+                <select className="grow" value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Add a user">
+                  <option value="">Or pick from all users…</option>
+                  {addable.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.username}
+                    </option>
+                  ))}
+                </select>
+                <button className="btn" disabled={!adding} onClick={() => run(async () => { await api(`/api/v2/teams/${teamId}/members/${adding}`, { method: "PUT", json: { is_admin: false } }); setAdding(""); })}>
+                  Add
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {manage && (
+        <section className="team-section glass" data-testid="team-invitations">
+          <div className="team-section-head">
+            <div>
+              <h4>Invitations</h4>
+              <p className="muted small">For people who have no account yet: they get a link and choose their own password.</p>
+            </div>
+            <button className="btn" onClick={() => setInviting(true)}>
+              Invite someone…
             </button>
+          </div>
+          {pending.length === 0 ? (
+            <p className="muted small team-empty">No open invitations.</p>
+          ) : (
+            <table className="admin-table flush">
+              <tbody>
+                {pending.map((i) => (
+                  <tr key={i.id}>
+                    <td>{i.email || <span className="muted">no email</span>}</td>
+                    <td className="muted small">{i.note}</td>
+                    <td className="muted small">until {new Date(i.expires_at).toLocaleDateString()}</td>
+                    <td className="row-actions">
+                      <button className="btn ghost small" onClick={() => run(() => api(`/api/v2/invitations/${i.id}`, { method: "DELETE" }))}>
+                        Revoke
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+
+      {manage && <UiPluginsAdmin teamId={teamId} />}
+
+      {manage && (
+        <section className="team-section glass danger-zone" data-testid="team-danger">
+          <div className="team-section-head">
+            <div>
+              <h4>Delete this team</h4>
+              <p className="muted small">The image sets of the team are locked and stay private, without a team (a site admin can place them again).</p>
+            </div>
             <button
               className="btn danger"
               onClick={() => {
@@ -251,92 +372,8 @@ function TeamPanel({ teamId, name, manage, me, selfId, onGone }: { teamId: numbe
             >
               Delete team
             </button>
-          </>
-        )}
-      </div>
-      {error && <p className="error">{error}</p>}
-      <h4>Members</h4>
-      <table className="admin-table" data-testid="members">
-        <tbody>
-          {(members.data ?? []).map((m) => (
-            <tr key={m.id}>
-              <td>
-                {m.username}
-                {!m.is_active && <span className="badge"> inactive</span>}
-              </td>
-              <td>
-                <label className="check">
-                  <input type="checkbox" checked={m.is_admin} disabled={!manage} onChange={(e) => run(() => api(`/api/v2/teams/${teamId}/members/${m.id}`, { method: "PUT", json: { is_admin: e.target.checked } }))} aria-label={`${m.username} is team admin`} /> team admin
-                </label>
-              </td>
-              <td>
-                {(manage || m.id === selfId) && (
-                  <button
-                    className="btn ghost small"
-                    onClick={() => window.confirm(m.id === selfId ? "Leave this team?" : `Remove ${m.username} from the team?`) && run(() => api(`/api/v2/teams/${teamId}/members/${m.id}`, { method: "DELETE" }))}
-                  >
-                    {m.id === selfId ? "Leave" : "Remove"}
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {manage && me.is_site_admin && addable.length > 0 && (
-        <div className="row-inline">
-          <select value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Add a user">
-            <option value="">Add an existing user…</option>
-            {addable.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.username}
-              </option>
-            ))}
-          </select>
-          <button className="btn" disabled={!adding} onClick={() => run(async () => { await api(`/api/v2/teams/${teamId}/members/${adding}`, { method: "PUT", json: { is_admin: false } }); setAdding(""); })}>
-            Add
-          </button>
-        </div>
-      )}
-      {manage && (
-        <form
-          className="row-inline"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (addWho.trim()) run(async () => { await api(`/api/v2/teams/${teamId}/members`, { method: "POST", json: { user: addWho.trim() } }); setAddWho(""); });
-          }}
-        >
-          <input value={addWho} onChange={(e) => setAddWho(e.target.value)} placeholder="Username or e-mail of an existing user" aria-label="Username or e-mail of an existing user" data-testid="add-by-name" size={36} />
-          <button className="btn" type="submit" disabled={!addWho.trim()}>
-            Add to team
-          </button>
-        </form>
-      )}
-      {manage && (
-        <>
-          <h4>Invitations</h4>
-          <button className="btn" onClick={() => setInviting(true)}>
-            Invite someone…
-          </button>
-          {pending.length === 0 && <p className="muted small">No open invitations.</p>}
-          <table className="admin-table">
-            <tbody>
-              {pending.map((i) => (
-                <tr key={i.id}>
-                  <td>{i.email || <span className="muted">no email</span>}</td>
-                  <td className="muted small">{i.note}</td>
-                  <td className="muted small">until {new Date(i.expires_at).toLocaleDateString()}</td>
-                  <td>
-                    <button className="btn ghost small" onClick={() => run(() => api(`/api/v2/invitations/${i.id}`, { method: "DELETE" }))}>
-                      Revoke
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <UiPluginsAdmin teamId={teamId} />
-        </>
+          </div>
+        </section>
       )}
       {renaming && (
         <NameDialog
