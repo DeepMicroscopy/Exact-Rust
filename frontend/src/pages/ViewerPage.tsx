@@ -46,6 +46,7 @@ import { ConfirmDelete } from "../components/ConfirmDelete";
 import { ConfirmResize } from "../components/ConfirmResize";
 import { boxVector, centeredBox, isBoxType } from "../viewer-core/geometry";
 import { visibleOnFrame } from "../viewer-core/frames";
+import { PluginHost } from "../plugins/PluginHost";
 import { labelOn, labelVector } from "../viewer-core/globalLabels";
 import { prefersThreePlanes, rememberThreePlanes } from "./MprPage";
 import { TypeMenu, type TypeMenuModel } from "../components/TypeMenu";
@@ -1253,6 +1254,16 @@ export function ViewerPage() {
             <rect x="9" y="9" width="6" height="6" fill="currentColor" stroke="none" />
           </svg>
         </button>
+        {image.data && (
+          <PluginHost
+            key={id}
+            image={{ id, name: image.data.name, width: image.data.width, height: image.data.height, frames: frames, frame_rate: meta.data?.frame_rate ?? null, mpp: image.data.mpp ?? null, set: image.data.image_set }}
+            position={pos}
+            frames={frames}
+            onSeek={(f) => setPos(Math.max(0, Math.min(frames - 1, f)))}
+            onNotify={notify}
+          />
+        )}
         <AnalysisButton open={analysisOpen} results={analysis.data?.results.length ?? 0} onClick={() => setAnalysisOpen((o) => !o)} />
         <button className="btn icon-btn" onClick={() => window.dispatchEvent(new Event(SHOW_HELP))} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" data-testid="help-button">
           ?

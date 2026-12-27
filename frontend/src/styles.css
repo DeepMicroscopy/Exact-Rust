@@ -1112,3 +1112,18 @@ thead .te-row-num { z-index: 3; }
 @media (pointer: coarse) { .adjust-step { min-width: 48px; min-height: 48px; font-size: 1.6rem; } }
 .seg.paint-on { display: flex; align-items: center; gap: 0; }
 .paint-on-label { margin-right: 8px; white-space: nowrap; }
+
+/* viewer plugins of a team (docs/ui-plugins.md) */
+.plugin-menu { position: absolute; top: 110%; right: 0; min-width: 280px; max-width: 360px; padding: 8px; z-index: 40; display: flex; flex-direction: column; gap: 4px; }
+.plugin-menu-title { padding: 2px 4px 6px; }
+.plugin-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; padding: 4px; border-radius: 8px; }
+.plugin-row:hover { background: var(--glass-h); }
+.plugin-row label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; flex: 1; }
+.plugin-row label > span { display: flex; flex-direction: column; }
+.plugin-desc { display: block; }
+.plugin-err { color: var(--danger); }
+.plugin-perms { margin: 8px 0; padding-left: 18px; }
+.plugin-check { flex-direction: row; align-items: center; gap: 8px; }
+.plugin-help { display: block; }
+.plugin-panel .float-body { padding: 0; }
+.plugin-frame { display: block; }

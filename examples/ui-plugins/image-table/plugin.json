@@ -1,0 +1,14 @@
+{
+  "key": "image-table",
+  "name": "Image data from a table",
+  "version": "1.0.0",
+  "description": "Shows the row of a table of the image set that belongs to the open image (for example clinical data per slide).",
+  "permissions": ["tables.read"],
+  "surfaces": [{ "id": "card", "title": "Image data", "width": 340, "height": 240 }],
+  "settings": [
+    { "key": "table", "type": "table", "label": "Table", "help": "A table of this image set." },
+    { "key": "match", "type": "column", "table": "table", "label": "Column with the image name", "help": "The row whose cell equals the name of the open image is shown." },
+    { "key": "ignore_extension", "type": "boolean", "label": "Ignore the file extension", "default": true },
+    { "key": "hide_empty", "type": "boolean", "label": "Hide empty cells", "default": true }
+  ]
+}

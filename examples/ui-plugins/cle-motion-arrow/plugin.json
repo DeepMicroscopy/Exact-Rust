@@ -1,0 +1,24 @@
+{
+  "key": "cle-motion-arrow",
+  "name": "Motion arrow (CLE)",
+  "version": "1.0.0",
+  "description": "A 3D arrow for every frame of a confocal laser endomicroscopy sequence: direction and speed of the motion, from a table of motion data of the image set.",
+  "permissions": ["tables.read"],
+  "when": { "min_frames": 2 },
+  "surfaces": [{ "id": "arrow", "title": "Motion", "width": 320, "height": 380 }],
+  "settings": [
+    { "key": "table", "type": "table", "label": "Motion table", "help": "One row per frame." },
+    { "key": "frame_col", "type": "column", "table": "table", "label": "Column: frame number" },
+    { "key": "x_col", "type": "column", "table": "table", "label": "Column: motion in x" },
+    { "key": "y_col", "type": "column", "table": "table", "label": "Column: motion in y" },
+    { "key": "z_col", "type": "column", "table": "table", "label": "Column: motion in z (depth)" },
+    { "key": "first", "type": "select", "label": "First frame is numbered", "options": ["0", "1"], "default": "1" },
+    { "key": "unit", "type": "string", "label": "Unit of the motion", "default": "px" },
+    { "key": "flip_y", "type": "boolean", "label": "y points down (as in images)", "default": true },
+    { "key": "scale", "type": "number", "label": "Arrow length", "min": 0.2, "max": 3, "step": 0.1, "default": 1, "help": "1 = the fastest frame fills the box." },
+    { "key": "trail", "type": "number", "label": "Frames of trail", "min": 0, "max": 30, "step": 1, "default": 6, "help": "The tips of the arrows of earlier frames." },
+    { "key": "color", "type": "color", "label": "Colour", "default": "#aa0fea" },
+    { "key": "color_by_speed", "type": "boolean", "label": "Colour by speed", "default": true },
+    { "key": "axes", "type": "boolean", "label": "Show the axes", "default": true }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "key": "frame-readout",
+  "name": "Values per frame",
+  "version": "1.0.0",
+  "description": "A column of a table as a curve over the frames of a movie or stack, with the value of the frame in view; click the curve to jump to a frame.",
+  "permissions": ["tables.read", "viewer.control"],
+  "when": { "min_frames": 2 },
+  "surfaces": [{ "id": "curve", "title": "Values per frame", "width": 340, "height": 210 }],
+  "settings": [
+    { "key": "table", "type": "table", "label": "Table" },
+    { "key": "frame_col", "type": "column", "table": "table", "label": "Column with the frame number" },
+    { "key": "value_col", "type": "column", "table": "table", "label": "Column with the value" },
+    { "key": "first", "type": "select", "label": "First frame is numbered", "options": ["0", "1"], "default": "1" },
+    { "key": "unit", "type": "string", "label": "Unit", "default": "" }
+  ]
+}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { SearchInput } from "../components/SearchInput";
 import { StudiesTab } from "../components/StudiesAdmin";
+import { UiPluginsAdmin } from "../components/UiPluginsAdmin";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, listAll } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -239,7 +240,7 @@ function TeamPanel({ teamId, name, manage, me, selfId, onGone }: { teamId: numbe
             <button
               className="btn danger"
               onClick={() => {
-                if (!window.confirm(`Delete the team “${name}”? Its image sets are released (public and locked).`)) return;
+                if (!window.confirm(`Delete the team “${name}”? Its image sets are locked and stay private, without a team (a site admin can place them again).`)) return;
                 run(async () => {
                   await api(`/api/v2/teams/${teamId}`, { method: "DELETE" });
                   await qc.invalidateQueries({ queryKey: ["admin-teams"] });
@@ -334,6 +335,7 @@ function TeamPanel({ teamId, name, manage, me, selfId, onGone }: { teamId: numbe
               ))}
             </tbody>
           </table>
+          <UiPluginsAdmin teamId={teamId} />
         </>
       )}
       {renaming && (
