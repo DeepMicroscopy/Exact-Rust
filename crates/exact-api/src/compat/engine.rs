@@ -512,7 +512,7 @@ pub fn effective_scope(spec: &Spec, v2: bool) -> String {
         return spec.scope.to_string();
     }
     if !v2 {
-        return match spec.name {
+        let base = match spec.name {
             "Plugin" => "t.plugin_type = 1".to_string(),
             "PluginJob" => {
                 "t.plugin_id IN (SELECT id FROM processing_plugin WHERE plugin_type = 1)"
@@ -520,7 +520,35 @@ pub fn effective_scope(spec: &Spec, v2: bool) -> String {
             }
             _ => String::new(),
         };
+        // `EXACT_V1_SCOPE_PROCESSING=1`: v1 shows the processing resources (like Django, to everybody) only for the teams of the viewer
+        if !strict_v1() {
+            return base;
+        }
+        let team = team_scope(spec);
+        return match (base.is_empty(), team.is_empty()) {
+            (_, true) => base,
+            (true, false) => team,
+            (false, false) => format!("({base}) AND ({team})"),
+        };
     }
+    team_scope(spec)
+}
+
+/// Django shows the processing resources of every team to every signed-in user on `/api/v1/processing/`; with
+/// `EXACT_V1_SCOPE_PROCESSING=1` v1 answers like v2 does: only what belongs to the teams of the viewer (and its token).
+/// Expansions are cut to what the viewer may list when v1 is strict (v2 and the Django-like v1 show them as they are).
+fn expand_scoped(ctx: &Ctx<'_>) -> bool {
+    !ctx.v2 && strict_v1()
+}
+
+pub fn strict_v1() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| {
+        std::env::var("EXACT_V1_SCOPE_PROCESSING").is_ok_and(|v| v == "1" || v == "true")
+    })
+}
+
+fn team_scope(spec: &Spec) -> String {
     let img = "t.image_id IN (SELECT i.id FROM images_image i WHERE i.image_set_id IN (SELECT s.id FROM images_imageset s WHERE s.team_id IN {VT}))";
     match spec.name {
         "PluginJob" | "PluginResult" => img.to_string(),
@@ -611,12 +639,28 @@ async fn fetch_by_ids(
     spec: &Spec,
     ids: &[i64],
 ) -> ApiResult<Vec<Map<String, Value>>> {
-    let q = format!(
-        "SELECT to_jsonb(t) FROM {} t WHERE t.id = ANY($1) ORDER BY t.id",
-        spec.table
-    );
-    let rows: Vec<Value> = sqlx::query_scalar(&q)
-        .bind(ids)
+    fetch_by_ids_in(ctx, spec, ids, false).await
+}
+
+/// `scoped`: only rows the viewer could list (`effective_scope`): what an expansion (`?expand=image`) may show.
+async fn fetch_by_ids_in(
+    ctx: &Ctx<'_>,
+    spec: &Spec,
+    ids: &[i64],
+    scoped: bool,
+) -> ApiResult<Vec<Map<String, Value>>> {
+    let mut qb = QueryBuilder::new(format!("SELECT to_jsonb(t) FROM {} t", spec.table));
+    let scope = if scoped {
+        effective_scope(spec, ctx.v2)
+    } else {
+        String::new()
+    };
+    where_clause(&mut qb, &scope, &[], &ctx.viewer, None);
+    qb.push(" AND t.id = ANY(")
+        .push_bind(ids)
+        .push(") ORDER BY t.id");
+    let rows: Vec<Value> = qb
+        .build_query_scalar()
         .fetch_all(&ctx.s.pool)
         .await
         .map_err(db_err)?;
@@ -769,7 +813,7 @@ pub async fn serialize(
                     .into_iter()
                     .collect();
                 let target_spec = super::specs::by_name(target);
-                let trows = fetch_by_ids(ctx, target_spec, &fk_ids).await?;
+                let trows = fetch_by_ids_in(ctx, target_spec, &fk_ids, expand_scoped(ctx)).await?;
                 let tids: Vec<i64> = trows.iter().map(row_id).collect();
                 let objs = Box::pin(serialize(ctx, target_spec, trows, None)).await?;
                 related.insert(fld.name, tids.into_iter().zip(objs).collect());
@@ -860,7 +904,7 @@ async fn expand_ids(
         .into_iter()
         .collect();
     let target_spec = super::specs::by_name(target);
-    let trows = fetch_by_ids(ctx, target_spec, &all).await?;
+    let trows = fetch_by_ids_in(ctx, target_spec, &all, expand_scoped(ctx)).await?;
     let tids: Vec<i64> = trows.iter().map(row_id).collect();
     let objs = Box::pin(serialize(ctx, target_spec, trows, None)).await?;
     let by_id: HashMap<i64, Value> = tids.into_iter().zip(objs).collect();

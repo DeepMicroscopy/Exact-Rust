@@ -270,10 +270,16 @@ pub async fn team_patch(
     Ok(Json(serialized(&s, &p, &headers, "Team", id).await?).into_response())
 }
 
-/// Image sets of a team that ends are released: public and locked (as `leave_team` does for the last member).
-async fn end_team(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, team: i64) -> ApiResult<()> {
-    sqlx::query("UPDATE images_imageset SET public = true, image_lock = true WHERE team_id = $1")
+/// Image sets of a team that ends are locked, and, when the last member leaves (what Django does), made public. A team that is
+/// deleted on purpose does not publish its (medical) data: its sets stay private, without a team, for the administrators to place.
+async fn end_team(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    team: i64,
+    publish: bool,
+) -> ApiResult<()> {
+    sqlx::query("UPDATE images_imageset SET public = $2, image_lock = true WHERE team_id = $1")
         .bind(team)
+        .bind(publish)
         .execute(&mut **tx)
         .await
         .map_err(db_err)?;
@@ -295,7 +301,7 @@ pub async fn team_delete(
         return Err(forbidden("Only team admins can delete the team."));
     }
     let mut tx = s.pool.begin().await.map_err(db_err)?;
-    end_team(&mut tx, id).await?;
+    end_team(&mut tx, id, false).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -491,7 +497,7 @@ async fn member_delete(
             .await
             .map_err(db_err)?;
     if left == 0 {
-        end_team(&mut tx, team).await?;
+        end_team(&mut tx, team, true).await?;
     }
     tx.commit().await.map_err(db_err)?;
     Ok(StatusCode::NO_CONTENT.into_response())
