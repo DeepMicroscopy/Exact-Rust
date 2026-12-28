@@ -220,6 +220,9 @@ fn push_tpl(qb: &mut QueryBuilder<'_, Postgres>, tpl: &str, vals: &[V], viewer: 
                 });
             }
             rest = &rest[(end + 1).min(rest.len())..];
+        } else if rest[i..].starts_with("{UID}") {
+            qb.push_bind(viewer.id);
+            rest = &rest[i + 5..];
         } else if rest[i..].starts_with("{}") {
             if let Some(v) = vals.next() {
                 bind(qb, v);
@@ -509,6 +512,10 @@ pub struct Ctx<'a> {
 /// image analyses only: registration plugins and their jobs belong to the new API.
 pub fn effective_scope(spec: &Spec, v2: bool) -> String {
     if !spec.scope.is_empty() {
+        // competitive image sets (v2 only; v1 lists them all, like Django): everybody sees only their own annotations
+        if v2 && spec.name == "Annotation" {
+            return format!("({}) AND (t.user_id = {{UID}} OR NOT EXISTS (SELECT 1 FROM images_image ci JOIN images_imageset cs ON cs.id = ci.image_set_id WHERE ci.id = t.image_id AND cs.collaboration_type = 1))", spec.scope);
+        }
         return spec.scope.to_string();
     }
     if !v2 {
