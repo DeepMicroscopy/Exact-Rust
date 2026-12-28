@@ -71,12 +71,14 @@ async fn annotation_counts_h(
     let rows = sqlx::query(
         "SELECT t.id, t.name, t.color_code, COALESCE(c.n, 0), COALESCE(c.images, 0) FROM annotations_annotationtype t \
          LEFT JOIN (SELECT a.annotation_type_id, count(*) AS n, count(DISTINCT a.image_id) AS images FROM annotations_annotation a \
-                    JOIN images_image i ON i.id = a.image_id WHERE i.image_set_id = $1 AND NOT a.deleted GROUP BY a.annotation_type_id) c \
+                    JOIN images_image i ON i.id = a.image_id WHERE i.image_set_id = $1 AND NOT a.deleted AND ($2 OR a.user_id = $3) GROUP BY a.annotation_type_id) c \
                 ON c.annotation_type_id = t.id \
          WHERE c.n IS NOT NULL OR t.product_id IN (SELECT product_id FROM administration_product_imagesets WHERE imageset_id = $1) \
          ORDER BY t.name, t.id",
     )
     .bind(set)
+    .bind(row.collaboration_type != 1) // competitive sets: only the caller's own annotations are counted
+    .bind(p.user.id)
     .fetch_all(&s.pool)
     .await
     .map_err(db_err)?;
