@@ -34,12 +34,18 @@ interface StudyDetailData {
   min_view_px: number;
   status: "draft" | "open" | "closed";
   items: number;
+  merged_items?: number;
+  selection?: { merge_experts?: boolean; iou_threshold?: number; annotations?: number; experts?: number };
   by_type: { id: number | null; name: string; count: number }[];
   participants: { user: number; username: string; finished_at: string | null; answered: number }[];
 }
 interface Preview {
   count: number;
   skipped: number;
+  annotations: number;
+  experts: number;
+  matched: number;
+  items: number;
   by_type: { id: number; name: string; color: string; count: number }[];
 }
 
@@ -130,6 +136,8 @@ function NewStudy({ me, onClose, onCreated }: { me: AdminMeLike; onClose(): void
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [types, setTypes] = useState<Set<number> | null>(null); // null: all
   const [sample, setSample] = useState("");
+  const [merge, setMerge] = useState(true);
+  const [iou, setIou] = useState(0.5);
   const [factor, setFactor] = useState(4);
   const [minPx, setMinPx] = useState(200);
   const [classes, setClasses] = useState<StudyClassDef[]>([]);
@@ -138,6 +146,9 @@ function NewStudy({ me, onClose, onCreated }: { me: AdminMeLike; onClose(): void
   const [busy, setBusy] = useState(false);
   const teamSets = (sets.data ?? []).filter((s) => s.team === teamId);
   const pickedKey = [...picked].sort((a, b) => a - b).join(",");
+  const typesKey = types ? [...types].sort((a, b) => a - b).join(",") : "all";
+  const sampleN = sample.trim() && Number(sample) > 0 ? Number(sample) : null;
+  const iouOk = iou > 0 && iou <= 1;
   useEffect(() => {
     setPicked(new Set());
     setTypes(null);
@@ -148,17 +159,23 @@ function NewStudy({ me, onClose, onCreated }: { me: AdminMeLike; onClose(): void
       setPreview(null);
       return;
     }
+    if (!iouOk) return;
     let gone = false;
-    api<Preview>("/api/v2/studies/preview", { method: "POST", json: { team: teamId, image_sets: [...picked] } })
-      .then((p) => !gone && (setPreview(p), setError(null)))
-      .catch((e) => !gone && setError(msg(e)));
+    const timer = setTimeout(() => {
+      api<Preview>("/api/v2/studies/preview", {
+        method: "POST",
+        json: { team: teamId, image_sets: [...picked], annotation_types: types ? [...types] : [], sample: sampleN, merge_experts: merge, iou_threshold: iou },
+      })
+        .then((p) => !gone && (setPreview(p), setError(null)))
+        .catch((e) => !gone && setError(msg(e)));
+    }, 250);
     return () => {
       gone = true;
+      clearTimeout(timer);
     };
-  }, [teamId, pickedKey]);
+  }, [teamId, pickedKey, typesKey, sampleN, merge, iou, iouOk]);
   const chosenTypes = preview?.by_type.filter((t) => types == null || types.has(t.id)) ?? [];
-  const available = chosenTypes.reduce((n, t) => n + t.count, 0);
-  const wanted = sample.trim() && Number(sample) > 0 ? Math.min(Number(sample), available) : available;
+  const wanted = preview?.count ?? 0; // items, after the types, the joining of experts and the sample
   const fromTypes = () => setClasses(chosenTypes.map((t) => ({ name: t.name, color: t.color, type_id: t.id })));
   const toggle = <T,>(s: Set<T>, v: T) => {
     const c = new Set(s);
@@ -179,7 +196,9 @@ function NewStudy({ me, onClose, onCreated }: { me: AdminMeLike; onClose(): void
           description,
           image_sets: [...picked],
           annotation_types: types ? [...types] : [],
-          sample: sample.trim() && Number(sample) > 0 ? Number(sample) : null,
+          sample: sampleN,
+          merge_experts: merge,
+          iou_threshold: iou,
           classes,
           context_factor: factor,
           min_view_px: minPx,
@@ -245,9 +264,24 @@ function NewStudy({ me, onClose, onCreated }: { me: AdminMeLike; onClose(): void
               <label htmlFor="study-sample">Random sample</label>
               <input id="study-sample" type="number" min={1} value={sample} onChange={(e) => setSample(e.target.value)} placeholder="all" style={{ width: "7em" }} data-testid="study-sample" />
               <span className="muted small" data-testid="study-count">
-                {wanted} annotation{wanted === 1 ? "" : "s"} in the study{preview.skipped ? ` (${preview.skipped} without a box are left out)` : ""}
+                {wanted} item{wanted === 1 ? "" : "s"} in the study{preview.skipped ? ` (${preview.skipped} annotations without a box are left out)` : ""}
               </span>
             </div>
+            <div className="row" data-testid="study-merge">
+              <label className="check">
+                <input type="checkbox" checked={merge} onChange={(e) => setMerge(e.target.checked)} data-testid="study-merge-experts" /> Join the annotations of several experts
+              </label>
+              <label htmlFor="study-iou">when they overlap by (IoU)</label>
+              <input id="study-iou" type="number" min={0.05} max={1} step={0.05} value={iou} disabled={!merge} onChange={(e) => setIou(Number(e.target.value))} style={{ width: "5em" }} data-testid="study-iou" />
+            </div>
+            <p className="muted small" data-testid="study-merge-info">
+              {preview.experts > 1
+                ? merge
+                  ? `${preview.annotations} annotations by ${preview.experts} experts become ${preview.items} items; ${preview.matched} of these combine the annotations of several experts, so each finding is reviewed once. Boxes are compared; annotations of one expert are never joined with each other.`
+                  : `${preview.annotations} annotations by ${preview.experts} experts: every annotation is its own item, so the same finding can be reviewed more than once.`
+                : "All annotations are by one expert (or none has an author): there is nothing to join."}
+            </p>
+            {!iouOk && <p className="error">The overlap has to be above 0 and at most 1.</p>}
           </>
         )}
 
@@ -333,12 +367,12 @@ function StudyDetail({ id, onClose }: { id: number; onClose(): void }) {
   const inStudy = new Set((s?.participants ?? []).map((p) => p.user));
   const candidates = useMemo(() => (members.data ?? []).filter((m) => m.is_active && !inStudy.has(m.id)).sort((a, b) => a.username.localeCompare(b.username)), [members.data, s?.participants]);
   const exportCsv = async () => {
-    const v = await api<{ classes: StudyClassDef[]; items: { item: number; annotation: number | null; image: number; original_type_name: string; votes: Record<string, string> }[] }>(`/api/v2/studies/${id}/votes`);
+    const v = await api<{ classes: StudyClassDef[]; items: { item: number; annotation: number | null; image: number; original_type_name: string; votes: Record<string, string>; annotations?: { annotation: number; username: string | null; type_name: string | null }[] }[] }>(`/api/v2/studies/${id}/votes`);
     const names = new Map(v.classes.map((c) => [c.key, c.name]));
     const users = [...new Set(v.items.flatMap((i) => Object.keys(i.votes)))].sort();
     const q = (t: string) => `"${t.replace(/"/g, '""')}"`;
-    const rows = [["item", "annotation", "image", "original_type", ...users].map(q).join(",")];
-    for (const i of v.items) rows.push([i.item, i.annotation ?? "", i.image, q(i.original_type_name), ...users.map((u) => (i.votes[u] ? q(names.get(i.votes[u]) ?? i.votes[u]) : ""))].join(","));
+    const rows = [["item", "annotation", "image", "original_type", "experts", ...users].map(q).join(",")];
+    for (const i of v.items) rows.push([i.item, i.annotation ?? "", i.image, q(i.original_type_name), q((i.annotations ?? []).map((a) => `${a.username ?? "?"}: ${a.type_name ?? "?"}`).join("; ")), ...users.map((u) => (i.votes[u] ? q(names.get(i.votes[u]) ?? i.votes[u]) : ""))].join(","));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" }));
     a.download = `study-${id}-answers.csv`;
@@ -352,7 +386,13 @@ function StudyDetail({ id, onClose }: { id: number; onClose(): void }) {
     <Modal title={s.name} onClose={onClose} wide>
       <div className="col study-detail" data-testid="study-detail">
         <p className="muted small">
-          Team {s.team_name} · {s.items} annotations ({s.by_type.map((t) => `${t.count} × ${t.name}`).join(", ")}) · classes: {s.classes.map((c) => c.name).join(", ")}
+          Team {s.team_name} · {s.items} items ({s.by_type.map((t) => `${t.count} × ${t.name}`).join(", ")}) · classes: {s.classes.map((c) => c.name).join(", ")}
+          {s.selection?.merge_experts && (s.merged_items ?? 0) > 0 && (
+            <span data-testid="study-merged">
+              {" "}
+              · {s.merged_items} items join the annotations of several experts (IoU ≥ {s.selection.iou_threshold})
+            </span>
+          )}
         </p>
         <div className="row">
           <strong data-testid="study-status">Status: {s.status}</strong>

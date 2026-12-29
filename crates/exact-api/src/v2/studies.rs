@@ -2,12 +2,17 @@
 //!
 //! Admin (team admins of the study's team, site admins):
 //! - `GET /api/v2/studies` -> the studies one administers, with counts
-//! - `POST /api/v2/studies/preview` `{team, image_sets, annotation_types?, users?, sample?}` -> how many annotations that selects
+//! - `POST /api/v2/studies/preview` `{team, image_sets, annotation_types?, users?, sample?, merge_experts?, iou_threshold?}` -> how
+//!   many annotations and items that selects
 //! - `POST /api/v2/studies` `{team, name, description?, classes: [{name, color, type_id?}], context_factor?, min_view_px?, + the selection}`
-//!   -> the study (a draft); the annotations are copied into it (geometry and original type), so later edits do not change it
+//!   -> the study (a draft); the annotations are copied into it (geometry and original type), so later edits do not change it.
+//!   `merge_experts` (default true) joins the annotations of different users on the same image and frame whose boxes overlap by an
+//!   intersection over union of at least `iou_threshold` (default 0.5) into one item, which keeps all of them (`members`); the same
+//!   finding is then reviewed once. Annotations of one user are never joined with each other; the type does not matter (experts
+//!   disagreeing on the class is what a study is for). Points and lines count with the default size of their type.
 //! - `GET` / `PATCH` / `DELETE /api/v2/studies/{id}` (`status`: draft, open, closed; `classes` only while a draft)
 //! - `PUT` / `DELETE /api/v2/studies/{id}/participants/{user}` (members of the team)
-//! - `GET /api/v2/studies/{id}/votes` -> every answer, per item and participant (the data for the consensus)
+//! - `GET /api/v2/studies/{id}/votes` -> every answer, per item and participant, and the annotations (expert, type) behind the item
 //!
 //! Participants (blind: an item is the image, the box around the annotation and the chosen class, nothing about the annotation):
 //! - `GET /api/v2/study-runs` -> the open studies one takes part in, with progress
@@ -82,6 +87,87 @@ fn ids(d: &Map<String, Value>, key: &str) -> ApiResult<Vec<i64>> {
             .collect(),
         Some(_) => Err(bad(format!("{key}: a list of ids expected."))),
     }
+}
+
+/// Intersection over union of two boxes `(x0, y0, x1, y1)`.
+pub(crate) fn iou(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> f64 {
+    let w = (a.2.min(b.2) - a.0.max(b.0)).max(0.0);
+    let h = (a.3.min(b.3) - a.1.max(b.1)).max(0.0);
+    let inter = w * h;
+    let union = (a.2 - a.0) * (a.3 - a.1) + (b.2 - b.0) * (b.3 - b.1) - inter;
+    if union <= 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+/// A box with no extent (a point, a straight line along an axis) is given the default size of its annotation type, centred.
+fn match_box(b: (f64, f64, f64, f64), dw: f64, dh: f64) -> (f64, f64, f64, f64) {
+    let grow = |lo: f64, hi: f64, d: f64| {
+        if hi - lo < 1.0 {
+            let c = (lo + hi) / 2.0;
+            (c - d / 2.0, c + d / 2.0)
+        } else {
+            (lo, hi)
+        }
+    };
+    let (x0, x1) = grow(b.0, b.2, if dw >= 1.0 { dw } else { 50.0 });
+    let (y0, y1) = grow(b.1, b.3, if dh >= 1.0 { dh } else { 50.0 });
+    (x0, y0, x1, y1)
+}
+
+/// Joins the annotations of different experts that mark the same thing: on the same image and frame, two annotations of different
+/// users belong together when the intersection over union of their boxes reaches `threshold`. An annotation joins the cluster it
+/// overlaps most (compared with the first annotation of the cluster); one user's annotations are never joined with each other.
+/// The order of the items is the order of their first annotations.
+fn join_experts(picked: Vec<Picked>, threshold: f64) -> Vec<Picked> {
+    use std::collections::HashMap;
+    let mut out: Vec<Picked> = Vec::new();
+    // (image, frame) -> indices into `out`
+    let mut by_place: HashMap<(i64, Option<i32>), Vec<usize>> = HashMap::new();
+    let mut anon = 0i64;
+    for p in picked {
+        // an annotation without a user counts as an expert of its own
+        let user = p.user.unwrap_or_else(|| {
+            anon -= 1;
+            anon
+        });
+        let best = by_place
+            .get(&(p.image, p.frame))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&i| {
+                !out[i]
+                    .members
+                    .iter()
+                    .any(|m| m.user.unwrap_or(i64::MIN) == user)
+            })
+            .map(|i| (i, iou(out[i].match_box, p.match_box)))
+            .filter(|(_, v)| *v >= threshold)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        match best {
+            Some((i, _)) => {
+                let o = &mut out[i];
+                o.bbox = (
+                    o.bbox.0.min(p.bbox.0),
+                    o.bbox.1.min(p.bbox.1),
+                    o.bbox.2.max(p.bbox.2),
+                    o.bbox.3.max(p.bbox.3),
+                );
+                o.members.extend(p.members);
+            }
+            None => {
+                by_place
+                    .entry((p.image, p.frame))
+                    .or_default()
+                    .push(out.len());
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 /// The box around an annotation: the extremes of its `x1, x2, ...` and `y1, y2, ...` coordinates.
@@ -167,10 +253,29 @@ struct Picked {
     vector: Value,
     frame: Option<i32>,
     bbox: (f64, f64, f64, f64),
+    /// the box used to match annotations of different experts (a point or a line gets the default size of its type)
+    match_box: (f64, f64, f64, f64),
+    /// the annotations this item stands for: itself, and (when experts are joined) those of other experts that match it
+    members: Vec<Member>,
+}
+
+#[derive(Clone)]
+struct Member {
+    annotation: i64,
+    user: Option<i64>,
+    type_id: i64,
 }
 
 struct Selection {
     picked: Vec<Picked>,
+    /// annotations before experts were joined
+    annotations: usize,
+    /// items that stand for the annotations of more than one expert
+    matched: usize,
+    /// items before a random sample was taken
+    items: usize,
+    /// experts (users) whose annotations are among the selected ones
+    experts: usize,
     /// without a box (segmentations, empty vectors): not part of a study
     skipped: usize,
     by_type: Vec<(i64, String, String, usize)>,
@@ -195,8 +300,10 @@ async fn select(s: &AppState, team: i64, d: &Map<String, Value>) -> ApiResult<Se
     let types = ids(d, "annotation_types")?;
     let creators = ids(d, "users")?;
     let sample = d.get("sample").and_then(Value::as_u64).map(|n| n as usize);
+    let (merge, threshold) = merge_params(d)?;
     let rows = sqlx::query(
-        "SELECT a.id, a.image_id, a.annotation_type_id, a.user_id, t.vector_type, a.vector, t.name, t.color_code
+        "SELECT a.id, a.image_id, a.annotation_type_id, a.user_id, t.vector_type, a.vector, t.name, t.color_code,
+                coalesce(t.default_width, 0)::float8, coalesce(t.default_height, 0)::float8
          FROM annotations_annotation a
          JOIN images_image i ON i.id = a.image_id
          JOIN annotations_annotationtype t ON t.id = a.annotation_type_id
@@ -233,19 +340,37 @@ async fn select(s: &AppState, team: i64, d: &Map<String, Value>) -> ApiResult<Se
             .get("frame")
             .and_then(Value::as_i64)
             .map(|f| f as i32);
+        let (id, user): (i64, Option<i64>) = (r.get(0), r.get(3));
         picked.push(Picked {
-            id: r.get(0),
+            id,
             image: r.get(1),
             type_id,
-            user: r.get(3),
+            user,
             vector_type: vt,
             vector,
             frame,
             bbox: b,
+            match_box: match_box(b, r.get(8), r.get(9)),
+            members: vec![Member {
+                annotation: id,
+                user,
+                type_id,
+            }],
         });
-        if sample.is_some_and(|n| picked.len() >= n) {
-            break;
-        }
+    }
+    let annotations = picked.len();
+    let experts = picked
+        .iter()
+        .filter_map(|p| p.user)
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    if merge {
+        picked = join_experts(picked, threshold);
+    }
+    let matched = picked.iter().filter(|p| p.members.len() > 1).count();
+    let items = picked.len();
+    if let Some(n) = sample {
+        picked.truncate(n);
     }
     if picked.len() > MAX_ITEMS {
         return Err(bad(format!(
@@ -254,9 +379,30 @@ async fn select(s: &AppState, team: i64, d: &Map<String, Value>) -> ApiResult<Se
     }
     Ok(Selection {
         picked,
+        annotations,
+        matched,
+        items,
+        experts,
         skipped,
         by_type: names,
     })
+}
+
+/// `merge_experts` (default on) and `iou_threshold` (default 0.5, above 0 up to 1).
+fn merge_params(d: &Map<String, Value>) -> ApiResult<(bool, f64)> {
+    let merge = match d.get("merge_experts") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad("merge_experts: true or false.")),
+    };
+    let t = match d.get("iou_threshold") {
+        None | Some(Value::Null) => 0.5,
+        Some(v) => v
+            .as_f64()
+            .filter(|t| *t > 0.0 && *t <= 1.0)
+            .ok_or_else(|| bad("iou_threshold: above 0 and up to 1."))?,
+    };
+    Ok((merge, t))
 }
 
 async fn preview(
@@ -277,9 +423,23 @@ async fn preview(
         ));
     }
     let sel = select(&s, team, &d).await?;
+    // the list of types to choose from does not depend on the choice
+    let all_types = if ["annotation_types", "users"]
+        .iter()
+        .any(|k| d.get(*k).is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty())))
+    {
+        let mut all = d.clone();
+        all.remove("annotation_types");
+        all.remove("users");
+        all.remove("sample");
+        select(&s, team, &all).await?.by_type
+    } else {
+        sel.by_type.clone()
+    };
     Ok(Json(json!({
         "count": sel.picked.len(), "skipped": sel.skipped,
-        "by_type": sel.by_type.iter().map(|(id, name, color, n)| json!({"id": id, "name": name, "color": color, "count": n})).collect::<Vec<_>>(),
+        "annotations": sel.annotations, "experts": sel.experts, "matched": sel.matched, "items": sel.items,
+        "by_type": all_types.iter().map(|(id, name, color, n)| json!({"id": id, "name": name, "color": color, "count": n})).collect::<Vec<_>>(),
     })))
 }
 
@@ -367,6 +527,7 @@ async fn create(
         .to_string();
     let classes = clean_classes(d.get("classes"))?;
     let (factor, min_px) = context(&d)?;
+    let (merge, threshold) = merge_params(&d)?;
     let sel = select(&s, team, &d).await?;
     if sel.picked.is_empty() {
         return Err(bad("The selection contains no annotation."));
@@ -374,6 +535,8 @@ async fn create(
     let selection = json!({
         "image_sets": d.get("image_sets"), "annotation_types": d.get("annotation_types"),
         "users": d.get("users"), "sample": d.get("sample"), "skipped": sel.skipped,
+        "merge_experts": merge, "iou_threshold": threshold,
+        "annotations": sel.annotations, "experts": sel.experts, "matched": sel.matched,
     });
     let mut tx = s.pool.begin().await.map_err(db_err)?;
     let id: i64 = sqlx::query_scalar(
@@ -393,10 +556,10 @@ async fn create(
     .map_err(db_err)?;
     for chunk in sel.picked.chunks(2000) {
         sqlx::query(
-            "INSERT INTO exact_rust_study_item (study_id, annotation_id, image_id, frame, original_type_id, original_user_id, vector_type, vector, x_min, y_min, x_max, y_max)
-             SELECT $1, u.a, u.i, u.f, u.t, u.u, u.vt, u.v, u.x0, u.y0, u.x1, u.y1
-             FROM unnest($2::bigint[], $3::bigint[], $4::int[], $5::bigint[], $6::bigint[], $7::int[], $8::jsonb[], $9::float8[], $10::float8[], $11::float8[], $12::float8[])
-                  AS u(a, i, f, t, u, vt, v, x0, y0, x1, y1)",
+            "INSERT INTO exact_rust_study_item (study_id, annotation_id, image_id, frame, original_type_id, original_user_id, vector_type, vector, x_min, y_min, x_max, y_max, members)
+             SELECT $1, u.a, u.i, u.f, u.t, u.u, u.vt, u.v, u.x0, u.y0, u.x1, u.y1, u.m
+             FROM unnest($2::bigint[], $3::bigint[], $4::int[], $5::bigint[], $6::bigint[], $7::int[], $8::jsonb[], $9::float8[], $10::float8[], $11::float8[], $12::float8[], $13::jsonb[])
+                  AS u(a, i, f, t, u, vt, v, x0, y0, x1, y1, m)",
         )
         .bind(id)
         .bind(chunk.iter().map(|c| c.id).collect::<Vec<_>>())
@@ -410,6 +573,19 @@ async fn create(
         .bind(chunk.iter().map(|c| c.bbox.1).collect::<Vec<_>>())
         .bind(chunk.iter().map(|c| c.bbox.2).collect::<Vec<_>>())
         .bind(chunk.iter().map(|c| c.bbox.3).collect::<Vec<_>>())
+        .bind(
+            chunk
+                .iter()
+                .map(|c| {
+                    Value::Array(
+                        c.members
+                            .iter()
+                            .map(|m| json!({"annotation": m.annotation, "user": m.user, "type": m.type_id}))
+                            .collect(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
@@ -438,6 +614,13 @@ async fn detail_json(s: &AppState, id: i64) -> ApiResult<Value> {
             .fetch_one(&s.pool)
             .await
             .map_err(db_err)?;
+    let merged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM exact_rust_study_item WHERE study_id = $1 AND jsonb_array_length(members) > 1",
+    )
+    .bind(id)
+    .fetch_one(&s.pool)
+    .await
+    .map_err(db_err)?;
     let by_type = sqlx::query(
         "SELECT i.original_type_id, coalesce(t.name, '?'), count(*) FROM exact_rust_study_item i
          LEFT JOIN annotations_annotationtype t ON t.id = i.original_type_id WHERE i.study_id = $1 GROUP BY 1, 2 ORDER BY 1",
@@ -459,7 +642,7 @@ async fn detail_json(s: &AppState, id: i64) -> ApiResult<Value> {
         "id": id, "team": team, "team_name": team_name, "name": r.get::<String, _>(2), "description": r.get::<String, _>(3),
         "classes": r.get::<Value, _>(4), "context_factor": r.get::<f64, _>(5), "min_view_px": r.get::<i32, _>(6),
         "status": r.get::<String, _>(7), "selection": r.get::<Value, _>(8),
-        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>(9), "items": items,
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>(9), "items": items, "merged_items": merged,
         "by_type": by_type.iter().map(|t| json!({"id": t.get::<Option<i64>, _>(0), "name": t.get::<String, _>(1), "count": t.get::<i64, _>(2)})).collect::<Vec<_>>(),
         "participants": parts.iter().map(|t| json!({"user": t.get::<i64, _>(0), "username": t.get::<String, _>(1),
             "finished_at": t.get::<Option<chrono::DateTime<chrono::Utc>>, _>(2), "answered": t.get::<i64, _>(3)})).collect::<Vec<_>>(),
@@ -673,7 +856,11 @@ async fn votes(
     let row = admin_of(&s, &p, id).await?;
     let items = sqlx::query(
         "SELECT i.id, i.annotation_id, i.image_id, i.original_type_id, coalesce(t.name, ''),
-                (SELECT coalesce(jsonb_object_agg(u.username, v.class_key), '{}'::jsonb) FROM exact_rust_study_vote v JOIN users_user u ON u.id = v.user_id WHERE v.item_id = i.id)
+                (SELECT coalesce(jsonb_object_agg(u.username, v.class_key), '{}'::jsonb) FROM exact_rust_study_vote v JOIN users_user u ON u.id = v.user_id WHERE v.item_id = i.id),
+                (SELECT coalesce(jsonb_agg(m || jsonb_build_object('username', mu.username, 'type_name', mt.name) ORDER BY ord), '[]'::jsonb)
+                   FROM jsonb_array_elements(i.members) WITH ORDINALITY AS e(m, ord)
+                   LEFT JOIN users_user mu ON mu.id = (m->>'user')::bigint
+                   LEFT JOIN annotations_annotationtype mt ON mt.id = (m->>'type')::bigint)
          FROM exact_rust_study_item i LEFT JOIN annotations_annotationtype t ON t.id = i.original_type_id WHERE i.study_id = $1 ORDER BY i.id",
     )
     .bind(id)
@@ -683,7 +870,7 @@ async fn votes(
     Ok(Json(json!({
         "classes": row.get::<Value, _>(4),
         "items": items.iter().map(|r| json!({"item": r.get::<i64, _>(0), "annotation": r.get::<Option<i64>, _>(1), "image": r.get::<i64, _>(2),
-            "original_type": r.get::<Option<i64>, _>(3), "original_type_name": r.get::<String, _>(4), "votes": r.get::<Value, _>(5)})).collect::<Vec<_>>(),
+            "original_type": r.get::<Option<i64>, _>(3), "original_type_name": r.get::<String, _>(4), "votes": r.get::<Value, _>(5), "annotations": r.get::<Value, _>(6)})).collect::<Vec<_>>(),
     })))
 }
 
@@ -913,5 +1100,51 @@ mod tests {
         assert_eq!(bbox(&json!({"frame": 1})), None);
         assert_eq!(bbox(&json!(null)), None);
         assert_eq!(bbox(&json!({"x1": 1})), None);
+    }
+
+    use super::{iou, join_experts, match_box, Member, Picked};
+
+    fn pick(id: i64, user: i64, image: i64, b: (f64, f64, f64, f64)) -> Picked {
+        Picked {
+            id,
+            image,
+            type_id: 1,
+            user: Some(user),
+            vector_type: 1,
+            vector: json!(null),
+            frame: None,
+            bbox: b,
+            match_box: b,
+            members: vec![Member { annotation: id, user: Some(user), type_id: 1 }],
+        }
+    }
+
+    #[test]
+    fn intersection_over_union() {
+        assert_eq!(iou((0.0, 0.0, 10.0, 10.0), (0.0, 0.0, 10.0, 10.0)), 1.0);
+        assert_eq!(iou((0.0, 0.0, 10.0, 10.0), (20.0, 0.0, 30.0, 10.0)), 0.0);
+        // half of the width shared: 50 / 150
+        assert!((iou((0.0, 0.0, 10.0, 10.0), (5.0, 0.0, 15.0, 10.0)) - 1.0 / 3.0).abs() < 1e-9);
+        assert_eq!(iou((1.0, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 1.0)), 0.0);
+        // a point gets the default size of its type
+        assert_eq!(match_box((10.0, 10.0, 10.0, 10.0), 50.0, 50.0), (-15.0, -15.0, 35.0, 35.0));
+    }
+
+    #[test]
+    fn experts_are_joined_by_overlap_and_never_with_themselves() {
+        let picked = vec![
+            pick(1, 10, 5, (0.0, 0.0, 100.0, 100.0)),
+            pick(2, 11, 5, (10.0, 0.0, 110.0, 100.0)), // ~0.82 with 1: joins
+            pick(3, 12, 5, (300.0, 300.0, 400.0, 400.0)), // elsewhere: alone
+            pick(4, 10, 5, (5.0, 0.0, 105.0, 100.0)), // user 10 again: never joins its own cluster
+            pick(5, 11, 6, (0.0, 0.0, 100.0, 100.0)), // other image: alone
+        ];
+        let out = join_experts(picked, 0.5);
+        let ids: Vec<Vec<i64>> = out.iter().map(|p| p.members.iter().map(|m| m.annotation).collect()).collect();
+        assert_eq!(ids, vec![vec![1, 2], vec![3], vec![4], vec![5]]);
+        assert_eq!(out[0].bbox, (0.0, 0.0, 110.0, 100.0), "the item frames all of its annotations");
+        // a threshold of 0.9 keeps them apart
+        let apart = join_experts(vec![pick(1, 10, 5, (0.0, 0.0, 100.0, 100.0)), pick(2, 11, 5, (10.0, 0.0, 110.0, 100.0))], 0.9);
+        assert_eq!(apart.len(), 2);
     }
 }

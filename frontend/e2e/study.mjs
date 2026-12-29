@@ -36,8 +36,16 @@ try {
   await admin.locator('[data-testid="study-sets"] label', { hasText: "Whole Slide Images" }).locator("input").check();
   await admin.waitForSelector('[data-testid="study-types"]');
   await admin.fill('[data-testid="study-sample"]', "6");
-  await admin.waitForFunction(() => /6 annotations in the study/.test(document.querySelector('[data-testid="study-count"]')?.textContent ?? ""));
-  check(true, "the preview counts the annotations of the chosen image sets and the sample");
+  await admin.waitForFunction(() => /6 items in the study/.test(document.querySelector('[data-testid="study-count"]')?.textContent ?? ""));
+  check(true, "the preview counts the items of the chosen image sets and the sample");
+  // experts are joined by default; the preview says how many annotations become how many items
+  check(await admin.locator('[data-testid="study-merge-experts"]').isChecked(), "annotations of several experts are joined by default");
+  check((await admin.locator('[data-testid="study-iou"]').inputValue()) === "0.5", "with an IoU threshold of 0.5");
+  const info = await admin.locator('[data-testid="study-merge-info"]').innerText();
+  check(/experts|nothing to join/.test(info), "the preview explains what joining does here: " + info.slice(0, 80));
+  await admin.uncheck('[data-testid="study-merge-experts"]');
+  check(await admin.locator('[data-testid="study-iou"]').isDisabled(), "the threshold is off when joining is off");
+  await admin.check('[data-testid="study-merge-experts"]');
   check(await admin.locator('[data-testid="study-create"]').isDisabled(), "a study needs classes before it can be created");
   await admin.click('[data-testid="study-classes-from-types"]');
   check((await admin.locator('[data-testid="study-classes"] input[aria-label^="Class"]').count()) >= 2, "the classes can be taken from the annotation types");
